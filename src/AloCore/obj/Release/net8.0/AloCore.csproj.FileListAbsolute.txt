@@ -1,0 +1,14 @@
+C:\EaW-AloStudio\src\AloCore\bin\Release\net8.0\AloCore.deps.json
+C:\EaW-AloStudio\src\AloCore\bin\Release\net8.0\AloCore.dll
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.GeneratedMSBuildEditorConfig.editorconfig
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.AssemblyInfoInputs.cache
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.AssemblyInfo.cs
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.csproj.CoreCompileInputs.cache
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.dll
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\refint\AloCore.dll
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\ref\AloCore.dll
+C:\Users\Maurice\AppData\Local\Temp\claude\s\487451014785\scratchpad\check\AloCore.deps.json
+C:\Users\Maurice\AppData\Local\Temp\claude\s\487451014785\scratchpad\check\AloCore.dll
+C:\Users\Maurice\AppData\Local\Temp\claude\s\487451014785\scratchpad\check\AloCore.pdb
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.sourcelink.json
+C:\EaW-AloStudio\src\AloCore\obj\Release\net8.0\AloCore.pdb

@@ -1,0 +1,3 @@
+C:\EaW-AloStudio\dist\AloStudio.pdb
+C:\EaW-AloStudio\dist\AloCore.pdb
+C:\EaW-AloStudio\dist\AloStudio.exe
