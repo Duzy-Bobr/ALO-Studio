@@ -110,44 +110,12 @@ The layout below was worked out from the shipped models:
 | 0x1202 | nodes, 10 bytes each: 6 bytes box (min xyz, max xyz) quantized 0..255 relative to the parent node's box, `u16 count` (0 = inner node), `u16 index` (inner: first of two consecutive children; leaf: start in 0x1203) |
 | 0x1203 | `u16` triangle indices, grouped per leaf (the shipped models use 1-2 triangles per leaf) |
 
-## Building
-
-```powershell
-dotnet build AloStudio.sln -c Release
-```
-
-```powershell
-dotnet publish src/AloStudio -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
-```
-
-Regression checks:
-
-```powershell
-dotnet run --project tools/AloCheck -c Release -- "C:\Program Files (x86)\Steam\steamapps\common\Star Wars Empire at War"
-```
-
-```powershell
-dotnet run --project tools/AloCheck -c Release -- --selftest "path\to\model.alo" "path\to\corruption\Data"
-```
-
-```powershell
-dotnet run --project tools/AloCheck -c Release -- --ala "C:\Program Files (x86)\Steam\steamapps\common\Star Wars Empire at War"
-```
-
-```powershell
-dotnet run --project tools/AloCheck -c Release -- --animsync "path\to\model.alo"
-```
-
-```powershell
-dotnet run --project tools/AloCheck -c Release -- --animrebase "path\to\model.alo or folder"
-```
 
 ## Layout
 
 - `src/AloCore`: format library with no UI (chunk reader/writer, model, editing operations, collision trees, animations, OBJ, MEG, DDS/TGA, hardpoint XML).
 - `src/AloStudio`: the WPF application.
-- `tools/AloCheck`: round-trip, editing and animation regression tests.
-
+  
 ## Credits
 
 The ALO structure follows alo-viewer by GlyphX Tools (MIT, see `THIRD-PARTY-alo-viewer-LICENSE.txt`), and the app icon
