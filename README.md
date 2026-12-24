@@ -91,12 +91,6 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
   vertex limits and more), scaling the whole model, rebuilding collision trees, recomputing tangents.
 - The first save keeps a `.bak` of the original file.
 
-## File format safety
-
-Data you did not edit is written back byte for byte. `tools\AloCheck` loads and re-saves every ALO and ALA it finds
-and compares the bytes. All 7,829 models and 15,948 animations in the local EaW/FoC install and mods come back
-identical, except one model that is already corrupt on disk; the loader reports that one as a warning. Particle
-systems (ALOs that are not models) are refused.
 
 ### Collision trees (chunk 0x1200)
 
