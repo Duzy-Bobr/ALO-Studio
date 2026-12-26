@@ -225,6 +225,8 @@ public sealed class AloModel
     public List<SceneObject> Objects = new();
     public List<Proxy> Proxies = new();
     public List<Dazzle> Dazzles = new();
+    /// <summary>Turret models placed on bones. Kept with the model for undo, but not part of the ALO file.</summary>
+    public List<TurretAttachment> Turrets = new();
 
     /// <summary>Total scale applied with Scale Model since loading; animations get the same factor when saved.</summary>
     public float AnimationScale = 1f;
@@ -247,6 +249,7 @@ public sealed class AloModel
         m.Objects = Objects.Select(o => o.CloneObject()).ToList();
         m.Proxies = Proxies.Select(p => p.Clone()).ToList();
         m.Dazzles = Dazzles.Select(d => d.Clone()).ToList();
+        m.Turrets = Turrets.ToList();
         m.OriginalConnections = OriginalConnections?.ToList();
         m.LoadWarnings = LoadWarnings.ToList();
         m.ExtraTopChunks = ExtraTopChunks.Select(c => c.Clone()).ToList();

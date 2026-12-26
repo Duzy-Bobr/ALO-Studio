@@ -17,7 +17,7 @@ public sealed class HardpointExportWindow : Window
     public sealed class Row : INotifyPropertyChanged
     {
         bool _include;
-        string _name = "", _type = "", _health = "", _projectile = "", _fireA = "", _fireB = "", _damage = "", _collision = "", _coneW = "", _coneH = "", _range = "";
+        string _name = "", _type = "", _health = "", _projectile = "", _fireA = "", _fireB = "", _damage = "", _collision = "", _coneW = "", _coneH = "", _range = "", _attachModel = "";
         public int BoneIndex { get; init; }
         public string Bone { get; init; } = "";
         public bool Include { get => _include; set => Set(ref _include, value); }
@@ -32,6 +32,7 @@ public sealed class HardpointExportWindow : Window
         public string ConeWidth { get => _coneW; set => Set(ref _coneW, value); }
         public string ConeHeight { get => _coneH; set => Set(ref _coneH, value); }
         public string Range { get => _range; set => Set(ref _range, value); }
+        public string AttachModel { get => _attachModel; set => Set(ref _attachModel, value); }
         string _damageHow = "";
         /// <summary>How the damage bone was found (shown, not exported).</summary>
         public int DamageBoneIndex { get; set; } = -1;
@@ -58,7 +59,7 @@ public sealed class HardpointExportWindow : Window
     readonly TextBox _prefix = new() { MinWidth = 220 };
     readonly CheckBox _targetable = new() { Content = "Targetable", IsChecked = true, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly CheckBox _destroyable = new() { Content = "Destroyable", IsChecked = true, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBox _attach = new() { MinWidth = 180, ToolTip = "Optional Model_To_Attach (.alo) for every exported hardpoint" };
+    readonly TextBox _attach = new() { MinWidth = 180, ToolTip = "Optional Model_To_Attach (.alo) for every exported hardpoint without a model of its own in the Model to attach column" };
     readonly CheckBox _allBones = new() { Content = "List all bones", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly TextBox _preview = new()
     {
@@ -124,6 +125,7 @@ public sealed class HardpointExportWindow : Window
         _grid.Columns.Add(new DataGridComboBoxColumn { Header = "Type", ItemsSource = HardpointXml.Types, SelectedItemBinding = new Binding(nameof(Row.Type)) { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 240 });
         Text("Health", nameof(Row.Health), 60);
         Text("Projectile", nameof(Row.Projectile), 170);
+        Text("Model to attach", nameof(Row.AttachModel), 170);
         Text("Fire bone A", nameof(Row.FireBoneA), 110);
         Text("Fire bone B", nameof(Row.FireBoneB), 110);
         DamageColumn();
@@ -248,13 +250,14 @@ public sealed class HardpointExportWindow : Window
         for (int i = 0; i < _model.Bones.Count; i++)
         {
             var name = _model.Bones[i].Name;
-            if (!all && !name.StartsWith("HP_", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!all && name.Contains("EMITDAMAGE", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!all && Turrets.On(_model, i) == null && !name.StartsWith("HP_", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!all && Turrets.On(_model, i) == null && name.Contains("EMITDAMAGE", StringComparison.OrdinalIgnoreCase)) continue;
             var spec = HardpointXml.Describe(_model, i, _prefix.Text);
             var row = new Row
             {
                 BoneIndex = i, Bone = name, Include = include.Contains(i), Name = spec.Name, Type = spec.Type,
                 FireBoneA = spec.FireBoneA ?? "", FireBoneB = spec.FireBoneB ?? "", DamageParticles = spec.DamageParticles ?? "", CollisionMesh = spec.CollisionMesh ?? "",
+                AttachModel = spec.ModelToAttach ?? "",
                 DamageHow = spec.DamageHow ?? "", DamageBoneIndex = spec.DamageBoneIndex,
             };
             ApplyTypeDefaults(row, spec.Values);
@@ -305,7 +308,10 @@ public sealed class HardpointExportWindow : Window
             spec.Name = string.IsNullOrWhiteSpace(r.Name) ? spec.Name : r.Name.Trim();
             spec.Targetable = _targetable.IsChecked == true;
             spec.Destroyable = _destroyable.IsChecked == true;
-            spec.ModelToAttach = string.IsNullOrWhiteSpace(_attach.Text) ? null : _attach.Text.Trim();
+            var turretFile = spec.ModelToAttach;
+            spec.ModelToAttach = Opt(r.AttachModel) ?? Opt(_attach.Text);
+            // the turret bones were read from the attached turret, so they do not apply to another model typed in here
+            if (!string.Equals(spec.ModelToAttach, turretFile, StringComparison.OrdinalIgnoreCase)) spec.TurretBone = spec.BarrelBone = null;
             spec.FireBoneA = Opt(r.FireBoneA) ?? spec.FireBoneA;
             spec.FireBoneB = Opt(r.FireBoneB) ?? spec.FireBoneA;
             spec.DamageParticles = Opt(r.DamageParticles);

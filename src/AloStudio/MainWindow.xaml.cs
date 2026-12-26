@@ -39,6 +39,9 @@ public partial class MainWindow : Window
         ShowHiddenMenu.IsChecked = _settings.ShowHiddenMeshes;
         ShowShadowMenu.IsChecked = _settings.ShowShadowMeshes;
         ShowCollisionMenu.IsChecked = _settings.ShowCollisionMeshes;
+        ShowTurretsMenu.IsChecked = _settings.ShowTurrets;
+        ShowProxiesMenu.IsChecked = _settings.ShowProxies;
+        ShowHiddenProxiesMenu.IsChecked = _settings.ShowHiddenProxies;
         ShowGridMenu.IsChecked = _settings.ShowGrid;
         ShowAxesMenu.IsChecked = _settings.ShowHardpointAxes;
         OnlyHpMenu.IsChecked = _settings.OnlyHardpointMarkers;
@@ -56,15 +59,18 @@ public partial class MainWindow : Window
 
     public void OpenFile(string path)
     {
+        if (IsParticleFile(path)) { OpenParticles(path).OpenFile(path); return; }
         if (!ConfirmDiscard()) return;
         try
         {
             var model = AloFile.Load(path);
+            var lostTurrets = RestoreTurrets(path, model);
             SetDocument(new Document(model, path));
             LoadAnimationsFromDisk(path, model);
             _settings.AddRecent(path);
             RebuildRecentMenu();
-            Status($"Opened {path}: {model.Bones.Count} bones, {model.Meshes.Count()} meshes, {model.Proxies.Count} proxies.");
+            Status($"Opened {path}: {model.Bones.Count} bones, {model.Meshes.Count()} meshes, {model.Proxies.Count} proxies" + (model.Turrets.Count > 0 ? $", {model.Turrets.Count} turrets" : "") + "."
+                + (lostTurrets.Count > 0 ? $" Turrets not restored: {string.Join(", ", lostTurrets.Take(4))}." : ""));
             if (model.LoadWarnings.Count > 0 && App.SnapLog == null)
                 MessageBox.Show(this, "The file loaded with problems:\n\n" + string.Join("\n", model.LoadWarnings.Take(15)), "Load warnings", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -115,6 +121,7 @@ public partial class MainWindow : Window
         try
         {
             _doc.Save(path, backup: true);
+            RememberTurrets(path, _doc.Model);
             _settings.AddRecent(path);
             RebuildRecentMenu();
             UpdateTitle();
@@ -160,7 +167,9 @@ public partial class MainWindow : Window
         if (!ConfirmDiscard()) return;
         try
         {
-            var model = AloFile.Load(pick.meg.Read(pick.entry));
+            var data = pick.meg.Read(pick.entry);
+            if (ParticleEffect.IsParticleFile(data)) { OpenParticles().OpenNamed(Path.GetFileName(pick.entry.Name)); return; }
+            var model = AloFile.Load(data);
             _suggestedName = Path.GetFileName(pick.entry.Name);
             SetDocument(new Document(model, null), texturesFor: null);
             SetAnimations(LinkedAnimation.LoadFromMegs(pick.entry.Name, items.Select(i => i.meg).Distinct(), model));
@@ -185,7 +194,7 @@ public partial class MainWindow : Window
     void OnClosing(object? s, CancelEventArgs e)
     {
         if (_forceClose) return;
-        if (!ConfirmDiscard()) e.Cancel = true;
+        if (!CloseParticleWindows() || !ConfirmDiscard()) e.Cancel = true;
         else _settings.Save();
     }
 
@@ -365,7 +374,9 @@ public partial class MainWindow : Window
             case Key.D when ctrl && !inText: Duplicate_Click(s, e); break;
             case Key.B when ctrl: AddBone_Click(s, e); break;
             case Key.P when ctrl: AddProxy_Click(s, e); break;
+            case Key.T when ctrl: Turrets_Click(s, e); break;
             case Key.I when ctrl: ImportObj_Click(s, e); break;
+            case Key.E when ctrl: Particles_Click(s, e); break;
             case Key.H when ctrl: ExportHardpoints_Click(s, e); break;
             case Key.F when ctrl: Find_Click(s, e); break;
             case Key.F1: Help_Click(s, e); break;
@@ -375,6 +386,7 @@ public partial class MainWindow : Window
             case Key.F when !inText: _view.FrameSelection(); break;
             case Key.W when !inText: MoveMode.IsChecked = true; break;
             case Key.E when !inText: RotateMode.IsChecked = true; break;
+            case Key.P when !inText: ShowProxiesMenu.IsChecked = !ShowProxiesMenu.IsChecked; ViewToggle_Click(s, e); break;
             case Key.N when !inText: ShowNamesMenu.IsChecked = !ShowNamesMenu.IsChecked; ViewToggle_Click(s, e); break;
             case Key.D1 or Key.NumPad1 when !inText: _view.ViewFrom("front"); break;
             case Key.D3 or Key.NumPad3 when !inText: _view.ViewFrom("right"); break;
@@ -464,7 +476,7 @@ public partial class MainWindow : Window
         var brush = b.Name.StartsWith("HP_", StringComparison.OrdinalIgnoreCase) ? new SolidColorBrush(Color.FromRgb(170, 40, 140))
                   : m.Proxies.Any(p => p.Bone == i) ? new SolidColorBrush(Color.FromRgb(190, 90, 0))
                   : new SolidColorBrush(Color.FromRgb(40, 70, 140));
-        var item = Item($"B:{i}", $"◆ {b.Name}" + (b.Visible ? "" : "  (invisible)"), Selection.OfBone(i), brush, tip: $"Bone {i}");
+        var item = Item($"B:{i}", $"◆ {b.Name}" + (b.Visible ? "" : "  (invisible)") + (Turrets.On(m, i) is { } turret ? $"  [{turret.FileName}]" : ""), Selection.OfBone(i), brush, tip: $"Bone {i}");
         // view-only visibility checkbox: unchecking hides the bone (and its children) plus the meshes on it
         var check = new CheckBox
         {
@@ -571,6 +583,9 @@ public partial class MainWindow : Window
         _settings.ShowHiddenMeshes = ShowHiddenMenu.IsChecked;
         _settings.ShowShadowMeshes = ShowShadowMenu.IsChecked;
         _settings.ShowCollisionMeshes = ShowCollisionMenu.IsChecked;
+        _settings.ShowTurrets = ShowTurretsMenu.IsChecked;
+        _settings.ShowProxies = ShowProxiesMenu.IsChecked;
+        _settings.ShowHiddenProxies = ShowHiddenProxiesMenu.IsChecked;
         _settings.ShowGrid = ShowGridMenu.IsChecked;
         _settings.ShowHardpointAxes = ShowAxesMenu.IsChecked;
         _settings.OnlyHardpointMarkers = OnlyHpMenu.IsChecked;
@@ -629,7 +644,7 @@ public partial class MainWindow : Window
         "Keys\n" +
         "  W / E: move / rotate gizmo     F: frame selection     Home: frame all\n" +
         "  1 / 3 / 7: front / right / top view     N: bone names     Esc: clear selection\n" +
-        "  Ctrl+B: new bone   Ctrl+P: new proxy   Ctrl+I: import OBJ   Ctrl+D: duplicate   Ctrl+H: hardpoint XML\n" +
+        "  Ctrl+B: new bone   Ctrl+P: new proxy   Ctrl+T: turrets   Ctrl+I: import OBJ   Ctrl+D: duplicate   Ctrl+H: hardpoint XML\n" +
         "  F2: rename   Del: delete   Ctrl+Z / Ctrl+Y: undo / redo   Ctrl+F: find   Space: play / pause animation\n\n" +
         "When a mesh is selected, the gizmo moves the bone the mesh is attached to. Skinned (RSkin) meshes are drawn\n" +
         "in their bind pose, so editing bones does not move them.",

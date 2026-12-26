@@ -260,6 +260,15 @@ public partial class MainWindow
 
         AimSection(m, i, b);
 
+        if (Turrets.On(m, i) is { } turret)
+        {
+            Section("Turret");
+            Info("File", turret.FileName);
+            Info("Copied from", turret.Source.Path ?? turret.Source.FileName + " (MEG)");
+            Buttons(("Turrets...", () => Turrets_Click(this, new RoutedEventArgs()), "Ctrl+T"),
+                    ("Remove turret", () => Edit($"Remove turret from {b.Name}", ChangeKind.Structure, mm => Turrets.Remove(mm, mm.Bones.IndexOf(b))), "Files on disk are kept"));
+        }
+
         int animCount = AnimationsUsing(i);
         if (animCount > 0) {
             Info("Animated", $"by {animCount} of {_anims.Count} animations");
@@ -274,7 +283,8 @@ public partial class MainWindow
         Section("Actions");
         Buttons(("Add child bone", () => AddBone_Click(this, new RoutedEventArgs()), "Ctrl+B"),
                 ("Add proxy", () => AddProxy_Click(this, new RoutedEventArgs()), "Ctrl+P"),
-                ("Duplicate", () => Duplicate_Click(this, new RoutedEventArgs()), "Copies the bone with its children, meshes and proxies (Ctrl+D)"),
+                ("Duplicate", () => Duplicate_Click(this, new RoutedEventArgs()), "Copies the bone with its children, meshes, proxies and turrets (Ctrl+D)"),
+                ("Turrets...", () => Turrets_Click(this, new RoutedEventArgs()), "Put a turret model on this bone (Ctrl+T)"),
                 ("Delete", () => Delete_Click(this, new RoutedEventArgs()), "Del"),
                 ("Frame", () => _view.FrameSelection(), "F"));
     }
@@ -353,6 +363,10 @@ public partial class MainWindow
             Edit($"Move proxy {p.Name}", ChangeKind.Structure, _ => p.Bone = ParseBoneLabel(s)));
         CheckRow("Hidden", p.Hidden, v => Edit($"{(v ? "Hide" : "Show")} proxy {p.Name}", ChangeKind.Properties, _ => p.Hidden = v));
         CheckRow("Alt: stay hidden", p.AltDecreaseStayHidden, v => Edit($"Alt flag of {p.Name}", ChangeKind.Properties, _ => p.AltDecreaseStayHidden = v), "Stays hidden when the alt (damage) level decreases");
+        Section("Effect");
+        Row("File", new TextBox { Text = ProxyFile.Describe(_textures, p.Name), IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, TextWrapping = TextWrapping.Wrap });
+        if (ProxyFile.Find(_textures, p.Name) is { } fx && ParticleEffect.IsParticleFile(fx.Data)) Buttons(("Edit effect...", () => OpenParticles().OpenNamed(p.Name), "Opens the particle editor. Every object that uses this effect changes with it"));
+        if (!_settings.ShowProxies) Info("Preview", "off (View > Show Proxy Effects)");
         Section("Actions");
         Buttons(("Select bone", () => { if (p.Bone >= 0 && p.Bone < m.Bones.Count) Select(Selection.OfBone(p.Bone), false); }, null),
                 ("Duplicate", () => Duplicate_Click(this, new RoutedEventArgs()), null),

@@ -37,6 +37,8 @@
                 <MenuItem Header="_Proxy on Selected Bone..." Click="AddProxy_Click" InputGestureText="Ctrl+P"/>
                 <MenuItem Header="_Light on Selected Bone" Click="AddLight_Click"/>
                 <Separator/>
+                <MenuItem Header="_Turrets on Hardpoints..." Click="Turrets_Click" InputGestureText="Ctrl+T"/>
+                <Separator/>
                 <MenuItem Header="Mesh: Bo_x..." Click="AddBox_Click"/>
                 <MenuItem Header="Mesh: P_lane..." Click="AddPlane_Click"/>
                 <MenuItem Header="Mesh: C_ylinder..." Click="AddCylinder_Click"/>
@@ -52,6 +54,8 @@
                 <MenuItem Header="Recompute _Tangents for All Meshes" Click="Tangents_Click"/>
                 <MenuItem Header="Sort _Bones (parents first)" Click="SortBones_Click"/>
                 <Separator/>
+                <MenuItem Header="Particle and Projectile _Editor..." Click="Particles_Click" InputGestureText="Ctrl+E" ToolTip="View and edit particle effects, on their own or on a projectile"/>
+                <Separator/>
                 <MenuItem Header="Export _Hardpoint XML..." Click="ExportHardpoints_Click" InputGestureText="Ctrl+H"/>
                 <Separator/>
                 <MenuItem Header="_Parent Mods (Submod Textures)..." Click="ParentMods_Click"/>
@@ -63,6 +67,9 @@
                 <MenuItem x:Name="ShowHiddenMenu" Header="Show _Hidden Meshes" IsCheckable="True" Click="ViewToggle_Click"/>
                 <MenuItem x:Name="ShowShadowMenu" Header="Show _Shadow Meshes" IsCheckable="True" Click="ViewToggle_Click"/>
                 <MenuItem x:Name="ShowCollisionMenu" Header="Show _Collision Meshes" IsCheckable="True" Click="ViewToggle_Click"/>
+                <MenuItem x:Name="ShowTurretsMenu" Header="Show T_urrets" IsCheckable="True" Click="ViewToggle_Click" ToolTip="Turret models placed on hardpoints"/>
+                <MenuItem x:Name="ShowProxiesMenu" Header="Show _Proxy Effects" IsCheckable="True" Click="ViewToggle_Click" InputGestureText="P" ToolTip="Play the particle effects of the model's proxies (engine glows, smoke, ...)"/>
+                <MenuItem x:Name="ShowHiddenProxiesMenu" Header="Proxy Effects: Include Hidden and _Damage" IsCheckable="True" Click="ViewToggle_Click" ToolTip="Also play hidden, _ALT and hardpoint damage proxies, which the game only starts when something is damaged"/>
                 <MenuItem x:Name="ShowGridMenu" Header="Show _Grid" IsCheckable="True" Click="ViewToggle_Click"/>
                 <Separator/>
                 <MenuItem x:Name="ShowAxesMenu" Header="Show Hardpoint _Orientation" IsCheckable="True" Click="ViewToggle_Click" ToolTip="Arrow along each hardpoint / fire bone's local +X (its aim)"/>
@@ -99,6 +106,8 @@
                 <Separator/>
                 <Button Content="+ Bone" Click="AddBone_Click" ToolTip="Add a child bone to the selected bone (Ctrl+B)"/>
                 <Button Content="+ Proxy" Click="AddProxy_Click" ToolTip="Add a proxy to the selected bone (Ctrl+P)"/>
+                <Button Content="Turrets" Click="Turrets_Click" ToolTip="Preview turrets on hardpoints and create a file for each one (Ctrl+T)"/>
+                <Button Content="Particles" Click="Particles_Click" ToolTip="Particle and projectile editor (Ctrl+E)"/>
                 <Button Content="Import OBJ" Click="ImportObj_Click" ToolTip="Import an OBJ file as a new mesh (Ctrl+I)"/>
                 <Separator/>
                 <Button Content="Frame" Click="FrameAll_Click" ToolTip="Frame the whole model (Home)"/>

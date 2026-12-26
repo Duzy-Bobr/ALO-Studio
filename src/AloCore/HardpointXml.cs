@@ -67,6 +67,8 @@ public static class HardpointXml
         public string Name = "", Type = "", Bone = "";
         public bool Targetable = true, Destroyable = true;
         public string? FireBoneA, FireBoneB, DamageParticles, CollisionMesh, DamageDecal, ModelToAttach;
+        /// <summary>Bones inside the attached model that turn and elevate. Written only when <see cref="TurretBone"/> is set.</summary>
+        public string? TurretBone, BarrelBone;
         public TypeDefaults Values = new();
         /// <summary>How the damage bone was found (not exported).</summary>
         public string? DamageHow;
@@ -198,6 +200,8 @@ public static class HardpointXml
     {
         var b = m.Bones[bone];
         var guessed = GuessType(b.Name, out bool turbo);
+        var turret = Turrets.On(m, bone);
+        if (turret?.Source.TurretBone != null && !IsWeapon(guessed)) guessed = "HARD_POINT_WEAPON_LASER";
         var type = forceType ?? guessed;
         if (type != guessed) turbo = false;
         var spec = new Spec { Bone = b.Name, Type = type, Values = DefaultsFor(type, turbo) };
@@ -212,6 +216,18 @@ public static class HardpointXml
         var fire = descendants.Where(d => { var n = Stem(m.Bones[d].Name); return n.StartsWith("FP") || n.Contains("MUZZLE") || n.Contains("FIRE"); }).Select(d => m.Bones[d].Name).ToList();
         spec.FireBoneA = fire.Count > 0 ? fire[0] : b.Name;
         spec.FireBoneB = fire.Count > 1 ? fire[1] : spec.FireBoneA;
+        if (turret != null)
+        {
+            // with an attached model the game looks fire bones up in that model
+            spec.ModelToAttach = turret.FileName;
+            spec.TurretBone = turret.Source.TurretBone;
+            spec.BarrelBone = turret.Source.BarrelBone;
+            if (turret.Source.FireBones.Count > 0)
+            {
+                spec.FireBoneA = turret.Source.FireBones[0];
+                spec.FireBoneB = turret.Source.FireBones.ElementAtOrDefault(1) ?? spec.FireBoneA;
+            }
+        }
 
         // damage particles: the bone whose (hidden) damage proxies the game shows when this hardpoint is hit
         if (LinkDamageBones(m, HardpointBones(m).Append(bone)).TryGetValue(bone, out var link))
@@ -288,6 +304,17 @@ public static class HardpointXml
             if (IsWeapon(s.Type))
             {
                 sb.AppendLine();
+                if (s.TurretBone != null)
+                {
+                    sb.AppendLine("\t\t<Is_Turret> Yes </Is_Turret>");
+                    sb.AppendLine("\t\t<Turret_Rest_Angle> 0.0, 0.0, 0.0 </Turret_Rest_Angle>");
+                    sb.AppendLine("\t\t<Turret_Rotation_Offset> 0.0, 0.0, 0.0 </Turret_Rotation_Offset>");
+                    sb.AppendLine("\t\t<Turret_Rotate_Speed> 0.5 </Turret_Rotate_Speed>");
+                    sb.AppendLine("\t\t<Turret_Rotate_Extent_Degrees> 90.0 </Turret_Rotate_Extent_Degrees>");
+                    sb.AppendLine("\t\t<Turret_Elevate_Extent_Degrees> 90.0 </Turret_Elevate_Extent_Degrees>");
+                    sb.AppendLine($"\t\t<Turret_Bone_Name>{X(s.TurretBone)}</Turret_Bone_Name>");
+                    if (s.BarrelBone != null) sb.AppendLine($"\t\t<Barrel_Bone_Name>{X(s.BarrelBone)}</Barrel_Bone_Name>");
+                }
                 sb.AppendLine($"\t\t<Fire_Bone_A>{X(s.FireBoneA ?? s.Bone)}</Fire_Bone_A>");
                 sb.AppendLine($"\t\t<Fire_Bone_B>{X(s.FireBoneB ?? s.FireBoneA ?? s.Bone)}</Fire_Bone_B>");
                 sb.AppendLine($"\t\t<Fire_Cone_Width>{F(v.ConeWidth)}</Fire_Cone_Width>");

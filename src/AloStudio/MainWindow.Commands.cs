@@ -433,7 +433,7 @@ public partial class MainWindow
     {
         var m = Model;
         if (m == null) return;
-        var hp = Enumerable.Range(0, m.Bones.Count).Where(i => m.Bones[i].Name.StartsWith("HP_", StringComparison.OrdinalIgnoreCase)).ToList();
+        var hp = Enumerable.Range(0, m.Bones.Count).Where(i => m.Bones[i].Name.StartsWith("HP_", StringComparison.OrdinalIgnoreCase) || Turrets.On(m, i) != null).ToList();
         if (hp.Count == 0 && MessageBox.Show(this, "This model has no HP_ bones. Open the exporter anyway (you can list all bones there)?", "Hardpoint XML", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
 
         // preselect: the selected hardpoint bone (and HP_ bones below it), otherwise every HP_ bone

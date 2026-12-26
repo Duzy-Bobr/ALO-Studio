@@ -23,11 +23,36 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
   and bones carrying meshes green. Bone name labels can be switched on with N.
 - Hidden, shadow and collision meshes can be toggled. Skinned (RSkin) meshes are drawn in their bind pose.
 
+### Proxy effects
+- The particle effects of proxies (engine glows, smoke, fire, sparks) play in the main view at their bone and follow it
+  while you move or rotate it. View > Show Proxy Effects (P) turns them off.
+- Hidden, `_ALT` and hardpoint damage proxies only play when they are selected, or all at once with
+  View > Proxy Effects: Include Hidden and Damage.
+- Effects are looked up like textures: `Art\Models` and the MEGs of the mod, its parent mods and the game. The proxy panel
+  shows which file was found or that it is missing.
+- It is a preview: heat distortion, weather and shadow emitters are not drawn, effects ignore wind, and an effect that
+  burns out starts again after a second.
+
+### Particle and projectile editor
+- Tools > Particle and Projectile Editor (Ctrl+E) views and edits particle effects. Opening a particle `.alo`, or
+  "Edit effect..." on a proxy, leads there too.
+- Projectile... lists the projectiles in the XML of the mod and the game and shows the chosen one in flight, with its model,
+  trail and glow. Its hit, shield and end-of-range effects are listed next to it. Bolts drawn by the game itself
+  (`Projectile_Custom_Render`) have no particle file; their look is set in the XML.
+- The flight speed is `Max_Speed` x 30, assuming the game counts speed per frame at 30 frames a second. It can be typed in.
+- Emitters can be added, duplicated, deleted, and attached to another emitter as a trail or as a burst on death. Each can be
+  hidden or shown alone in the preview.
+- Editable: texture and texture frame, blend mode, colour, alpha, size and rotation over a particle's life, spawn rate or bursts,
+  lifetime, spawn position, start speed, gravity, acceleration, tails and the special flags. Undo and redo cover all of it.
+- Save writes to a file of the opened mod; effects from the game or a parent mod are saved as a copy. Save As also changes the
+  name inside the file, for variants. The first save of a file keeps the original as `.bak`.
+- Heat distortion, weather, wind, ground contact and spawning from a mesh can be edited but are not previewed.
+
 ### Editing bones and proxies
 - Move and rotate gizmo in the viewport (W / E). Ctrl snaps to 1 unit or 15°. The gizmo can use local or world axes,
   and an option keeps child bones in place while you move their parent.
 - The side panel takes exact position, rotation and scale, local or world.
-- Bones can be added, duplicated (with children, meshes and proxies), renamed, reparented (keeping their world
+- Bones can be added, duplicated (with children, meshes, proxies and turrets), renamed, reparented (keeping their world
   position) and deleted. A deleted bone hands its children and meshes to its parent without moving them.
 - Proxies can be added, edited and deleted (name, bone, hidden, alt-decrease-stay-hidden).
 
@@ -64,6 +89,20 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
   (marked "check"). The Damage match column says which rule found each one, and the drop-down lists every damage bone.
   Many models give all damage bones the same name, so an XML name cannot pick one of them. The window warns about
   that, and "Give damage bones unique names" renames them to `<hardpoint>_EMITDAMAGE` (undoable; save the model).
+
+### Turrets
+- Create > Turrets on Hardpoints (Ctrl+T) puts a turret model on any number of bones, whatever the bones are called. The
+  turrets are drawn textured in the main view and follow their bone while you move or rotate it, so the attachment bones
+  can be placed by eye. Clicking a turret selects its bone. View > Show Turrets hides them.
+- The game wants a separate file for each hardpoint. "Create turret files" writes one copy per bone (`NAME_01.alo`,
+  `NAME_02.alo`, ...) together with copies of the turret's animations. Numbers that already belong to a different file
+  are skipped, every name can be edited, and nothing is replaced without asking (a `.bak` is kept).
+- Duplicating a hardpoint (Ctrl+D) also duplicates its turret under the next free name. Create the files again afterwards.
+- "Load from hardpoint XML" shows the turrets an existing ship already uses (`Attachment_Bone` + `Model_To_Attach`).
+- Export Hardpoint XML fills in `Model_To_Attach`, `Is_Turret`, `Turret_Bone_Name`, `Barrel_Bone_Name` and the fire bones
+  from the turret model. Rotation speed (0.5) and extents (90°) are starting values to tune.
+- An ALO cannot store which turrets belong to it. ALO Studio remembers them in its own settings when you save the model.
+  A turret taken from a MEG is only remembered once its files have been created.
 
 ### Bone visibility
 - Each bone in the list has a checkbox that hides it in the view together with its child bones (Ctrl+click hides
@@ -107,7 +146,7 @@ The layout below was worked out from the shipped models:
 
 ## Layout
 
-- `src/AloCore`: format library with no UI (chunk reader/writer, model, editing operations, collision trees, animations, OBJ, MEG, DDS/TGA, hardpoint XML).
+- `src/AloCore`: format library with no UI (chunk reader/writer, model, editing operations, collision trees, animations, OBJ, MEG, DDS/TGA, hardpoint XML, turrets, particle effects).
 - `src/AloStudio`: the WPF application.
   
 ## Credits
@@ -117,6 +156,7 @@ comes from that project. The editing workflow is modeled on Astromech. No Astrom
 
 ## Not yet supported
 
+- Turning turrets and raising barrels in the preview; they are shown at rest.
 - Editing animation keyframes or creating new animations.
 - Reparenting an animated bone carries its rest offset into the tracks, but the motion is only exact when neither
   the old nor the new parent moves in that animation.

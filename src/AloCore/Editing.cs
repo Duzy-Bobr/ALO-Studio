@@ -97,6 +97,7 @@ public static class Editing
             o.Bone = parent;
         }
         m.Proxies.RemoveAll(p => p.Bone == bone);
+        Turrets.Remove(m, bone);
         var order = Enumerable.Range(0, m.Bones.Count).Where(i => i != bone).ToList();
         RemapBones(m, order, old => old == bone ? parent : -1);
         SortBonesTopologically(m);
@@ -162,6 +163,8 @@ public static class Editing
                     c.Bone = dst;
                     m.Proxies.Add(c);
                 }
+                if (Turrets.On(m, src) is { } turret)
+                    Turrets.Set(m, dst, turret.Source, Turrets.NextName(Turrets.StemOf(turret.FileName), n => Turrets.IsUsed(m, n)));
             }
         }
         return map[bone];

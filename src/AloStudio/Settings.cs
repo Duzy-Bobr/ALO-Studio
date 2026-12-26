@@ -21,6 +21,18 @@ public sealed class Settings
             ModParents.Remove(k);
         if (parents.Count > 0) ModParents[modKey] = parents;
     }
+    public sealed class TurretLink
+    {
+        public string Bone { get; set; } = "";
+        public string File { get; set; } = "";
+        public string? Source { get; set; }
+    }
+    /// <summary>Turrets placed on each model (by model path). The ALO format has no place for them.</summary>
+    public Dictionary<string, List<TurretLink>> ModelTurrets { get; set; } = new();
+    public string? LastTurretFolder { get; set; }
+    public bool ShowTurrets { get; set; } = true;
+    public bool ShowProxies { get; set; } = true;
+    public bool ShowHiddenProxies { get; set; } = false;
     public bool ShowBones { get; set; } = true;
     public bool ShowBoneNames { get; set; } = false;
     public bool ShowHiddenMeshes { get; set; } = false;

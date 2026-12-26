@@ -61,6 +61,52 @@ public partial class MainWindow
                 case "rename": RenameSelection(a[1]); break;
                 case "play": TogglePlay(); break;
                 case "hide": ToggleBoneVisibility(m.Bones[m.FindBone(a[1])].Id, false, a.Length > 2 && a[2] == "only"); break;
+                case "turrets": // turrets SOURCE.alo BONEPREFIX [OUTFOLDER]; turretxml FILE; both also save a picture of the window
+                case "turretxml":
+                {
+                    var w = CreateTurretWindow();
+                    w.Show();
+                    var arg = a[1].Replace("%20", " ");
+                    if (a[0] == "turretxml") System.IO.File.AppendAllText(App.SnapLog!, w.LoadXml(arg) + Environment.NewLine);
+                    else
+                    {
+                        w.LoadSource(arg);
+                        w.Tick(b => b.StartsWith(a[2], StringComparison.OrdinalIgnoreCase));
+                        w.AttachTicked();
+                        if (a.Length > 3) System.IO.File.AppendAllText(App.SnapLog!, w.CreateFilesIn(a[3]) + Environment.NewLine);
+                    }
+                    w.UpdateLayout();
+                    Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                    var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    bmp.Render(w);
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                    using (var fs = System.IO.File.Create(App.SnapLog + "." + a[0] + ".png")) enc.Save(fs);
+                    w.Close();
+                    break;
+                }
+                case "particles": // particles NAME|proj:NAME|file:PATH OUT.png [command, command, ...]
+                {
+                    var w = OpenParticles();
+                    var arg = a[1].Replace("%20", " ");
+                    if (arg.StartsWith("proj:")) w.ShowProjectile(ProjectilePicker.LoadRows(_texturesFor, _settings).First(r => r.Name.Equals(arg[5..], StringComparison.OrdinalIgnoreCase)).Info);
+                    else if (arg.StartsWith("file:")) w.OpenFile(arg[5..]);
+                    else w.OpenNamed(arg);
+                    foreach (var c in string.Join(' ', a.Skip(3)).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) w.RunTest(c.Replace("%20", " "));
+                    var until = DateTime.Now.AddSeconds(1.5);
+                    while (DateTime.Now < until) { Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle); Thread.Sleep(5); }
+                    var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    bmp.Render(w);
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                    using (var fs = System.IO.File.Create(a[2])) enc.Save(fs);
+                    w.Close();
+                    break;
+                }
+                case "damage": ShowHiddenProxiesMenu.IsChecked = true; ViewToggle_Click(this, new RoutedEventArgs()); break;
+                case "noproxies": ShowProxiesMenu.IsChecked = false; ViewToggle_Click(this, new RoutedEventArgs()); break;
+                case "proxystats": System.IO.File.AppendAllText(App.SnapLog!, _view.ProxyStats() + Environment.NewLine); break;
+                case "dup": Duplicate_Click(this, new RoutedEventArgs()); break;
                 case "hpwindow":
                 {
                     var w = new HardpointExportWindow(this, m, "Hegemon_Carrier", Enumerable.Range(0, m.Bones.Count).Where(i => m.Bones[i].Name.StartsWith(a.Length > 2 ? "HP_" : "HP_TBL")));
@@ -97,7 +143,7 @@ public partial class MainWindow
                     break;
                 }
                 case "parents": // in memory only, the settings file is not touched
-                    _settings.SetParents(ModLayout.ParentKeyFor(_texturesFor)!, a.Skip(1).ToList());
+                    _settings.SetParents(ModLayout.ParentKeyFor(_texturesFor)!, a.Skip(1).Select(x => x.Replace("%20", " ")).ToList());
                     ReconfigureTextures();
                     break;
                 case "onlyhp": OnlyHpMenu.IsChecked = true; ViewToggle_Click(this, new RoutedEventArgs()); break;

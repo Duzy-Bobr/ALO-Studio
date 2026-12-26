@@ -43,6 +43,10 @@ public sealed class SceneView : Grid
     public NVec3 CameraPosition => CameraPos;
     readonly ModelVisual3D _lightVisual = new();
 
+    readonly ProxyPreview _proxies = new();
+    readonly System.Windows.Threading.DispatcherTimer _proxyTimer = new(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
+    readonly System.Diagnostics.Stopwatch _proxyClock = new();
+
     AloModel? _model;
     TextureResolver? _textures;
     Settings _settings = new();
@@ -60,6 +64,8 @@ public sealed class SceneView : Grid
     readonly Dictionary<GeometryModel3D, (bool rotate, int axis)> _gizmoHits = new();
     readonly Dictionary<SceneObject, Model3DGroup> _objectGroups = new();
     readonly Dictionary<Mesh, List<(GeometryModel3D g, Material baseMat, Material? baseBack)>> _meshModels = new();
+    readonly Dictionary<GeometryModel3D, int> _turretHits = new();
+    readonly List<(int bone, Model3DGroup group)> _turretGroups = new();
     GeometryModel3D?[] _boneMarkers = Array.Empty<GeometryModel3D?>();
     GeometryModel3D? _linkModel;
 
@@ -100,6 +106,9 @@ public sealed class SceneView : Grid
         _main.Children.Add(_lightVisual);
         _main.Children.Add(_gridVisual);
         _main.Children.Add(_meshVisual);
+        _main.Children.Add(_proxies.Visual); // after the meshes: see-through
+        _proxyTimer.Tick += (_, _) => PlayProxies();
+        Unloaded += (_, _) => _proxyTimer.Stop();
 
         var overlayLights = new Model3DGroup();
         overlayLights.Children.Add(new AmbientLight(Color.FromRgb(0x90, 0x90, 0x90)));
@@ -124,6 +133,7 @@ public sealed class SceneView : Grid
         _textures = textures;
         _settings = settings;
         _materialCache.Clear();
+        _proxies.Clear();
         Rebuild(ChangeKind.Everything);
         if (frame) FrameAll();
     }
@@ -131,6 +141,7 @@ public sealed class SceneView : Grid
     public void SetSelection(Selection sel)
     {
         _selection = sel;
+        SyncProxies();
         UpdateHighlight();
         RebuildBones();
         RebuildGizmo();
@@ -143,6 +154,7 @@ public sealed class SceneView : Grid
         {
             _meshVisual.Content = null; _boneVisual.Content = null; _gizmoVisual.Content = null; _gridVisual.Content = null;
             _labels.Children.Clear();
+            SyncProxies();
             return;
         }
         _abs = _model.ComputeAbsoluteTransforms();
@@ -150,8 +162,9 @@ public sealed class SceneView : Grid
         if (kind == ChangeKind.Transforms && _boneMarkers.Length == _model.Bones.Count)
         {
             // cheap path used while dragging: only move things
-            foreach (var (obj, group) in _objectGroups) group.Transform = GroupTransform(obj);
+            PlaceGroups();
             ScaleBoneMarkers();
+            DrawProxies();
         }
         else
         {
@@ -159,6 +172,7 @@ public sealed class SceneView : Grid
             RebuildMeshes();
             RebuildGrid();
             RebuildBones();
+            SyncProxies();
         }
         RebuildGizmo();
         UpdateLabels();
@@ -167,6 +181,7 @@ public sealed class SceneView : Grid
     public void InvalidateMaterials()
     {
         _materialCache.Clear();
+        _proxies.Clear();
         Rebuild(ChangeKind.Properties);
     }
 
@@ -245,6 +260,7 @@ public sealed class SceneView : Grid
         RebuildGizmo();
         ScaleBoneMarkers();
         UpdateLabels();
+        DrawProxies();
     }
 
     /// <summary>Projects a world point to view pixels. Returns false when behind the camera.</summary>
@@ -302,11 +318,123 @@ public sealed class SceneView : Grid
         return ObjectTransform(o);
     }
 
+    void PlaceGroups()
+    {
+        foreach (var (obj, group) in _objectGroups) group.Transform = GroupTransform(obj);
+        foreach (var (bone, group) in _turretGroups) group.Transform = TurretTransform(bone);
+    }
+
+    bool NotShownNow(int bone) => BoneHidden(bone) || (_poseVisible != null && bone < _poseVisible.Length && !_poseVisible[bone]);
+
+    Transform3D TurretTransform(int bone) => NotShownNow(bone) ? Hidden : new MatrixTransform3D(ToMedia(Eff[bone]));
+
+    // ---------------------------------------------------------------- proxy effects
+
+    public ProxyPreview Effects => _proxies;
+    /// <summary>1 = real time, 0 = paused.</summary>
+    public double EffectSpeed { get; set; } = 1;
+    /// <summary>Shows the model as flying: it stays in view while the grid and loose particles stream past.</summary>
+    public NVec3 Flight { get => _proxies.Flight; set { _proxies.Flight = value; if (value == default) { _flown = default; _gridVisual.Transform = Transform3D.Identity; } } }
+    NVec3 _flown;
+    float _gridStep = 1;
+
+    /// <summary>Call after changing the effects or the settings they depend on.</summary>
+    public void RefreshEffects() => SyncProxies();
+
+    /// <summary>Fits the view to the particles (and the model, when there is one).</summary>
+    public void FrameEffects()
+    {
+        if (_model == null) return;
+        var body = (min: new NVec3(float.MaxValue), max: new NVec3(float.MinValue));
+        foreach (var m in _model.Meshes.Where(IsMeshShown))
+            foreach (var c in Corners(m.BoundsMin, m.BoundsMax)) { var p = NVec3.Transform(c, ObjectMatrix(m)); body = (NVec3.Min(body.min, p), NVec3.Max(body.max, p)); }
+        bool solid = body.min.X <= body.max.X;
+        var b = _proxies.Bounds(Eff) ?? (solid ? body : (new NVec3(-10), new NVec3(10)));
+        if (solid)
+        {
+            // trails are far longer than the projectile: show it with the start of its trail
+            var room = new NVec3(Math.Max(1, (body.max - body.min).Length()) * 1.5f);
+            b = (NVec3.Min(body.min, NVec3.Max(b.min, body.min - room)), NVec3.Max(body.max, NVec3.Min(b.max, body.max + room)));
+        }
+        _target = (b.min + b.max) / 2;
+        _modelRadius = Math.Max(1f, (b.max - b.min).Length() / 2);
+        _dist = _modelRadius * 2.4f;
+        UpdateCamera();
+        RebuildGrid();
+    }
+
+    void SyncProxies()
+    {
+        _proxies.Sync(_model, _textures, _settings, _selection.Kind == SelKind.Proxy ? _selection.Proxy : null);
+        if (_proxies.Any && !_proxyTimer.IsEnabled) { _proxyClock.Restart(); _proxyTimer.Start(); }
+        else if (!_proxies.Any) _proxyTimer.Stop();
+        DrawProxies();
+    }
+
+    void PlayProxies()
+    {
+        double dt = _proxyClock.Elapsed.TotalSeconds;
+        _proxyClock.Restart();
+        if (!IsVisible) return;
+        dt = Math.Min(dt, 0.1) * EffectSpeed;
+        _proxies.Advance(dt);
+        if (Flight != default)
+        {
+            _flown -= Flight * (float)dt;
+            _flown = new NVec3(_flown.X % _gridStep, _flown.Y % _gridStep, 0);
+            _gridVisual.Transform = new TranslateTransform3D(_flown.X, _flown.Y, 0);
+        }
+        DrawProxies();
+    }
+
+    void DrawProxies()
+    {
+        if (_model != null && _abs.Length == _model.Bones.Count) _proxies.Draw(Eff, NotShownNow, CameraPos, _target);
+    }
+
+    /// <summary>For automated checks: how much is playing and what one frame costs.</summary>
+    public string ProxyStats()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 30; i++) { _proxies.Advance(0.033); DrawProxies(); }
+        return $"{_proxies.EffectCount} proxy effects, {_proxies.ParticleCount} particles, {sw.Elapsed.TotalMilliseconds / 30:0.0} ms per frame";
+    }
+
+    /// <summary>Attached turrets: the turret model's root sits exactly on the attachment bone, as in game.</summary>
+    void AddTurrets(Model3DGroup root)
+    {
+        _turretHits.Clear();
+        _turretGroups.Clear();
+        if (!_settings.ShowTurrets) return;
+        foreach (var (bone, turret) in Turrets.Placed(_model!))
+        {
+            var tm = turret.Source.Model;
+            var tabs = tm.ComputeAbsoluteTransforms();
+            var group = new Model3DGroup { Transform = TurretTransform(bone) };
+            foreach (var mesh in tm.Meshes.Where(IsMeshShown))
+            {
+                bool skinned = mesh.SubMeshes.Any(s => s.IsSkinned);
+                var part = new Model3DGroup();
+                if (!skinned && mesh.Bone >= 0 && mesh.Bone < tabs.Length) part.Transform = new MatrixTransform3D(ToMedia(tabs[mesh.Bone]));
+                foreach (var s in mesh.SubMeshes.Where(s => IsSubShown(s) && s.Vertices.Length > 0 && s.Indices.Length >= 3))
+                {
+                    var (front, back) = MaterialFor(mesh, s);
+                    var g = new GeometryModel3D(GeometryFor(s), front) { BackMaterial = back };
+                    _turretHits[g] = bone;
+                    part.Children.Add(g);
+                }
+                group.Children.Add(part);
+            }
+            _turretGroups.Add((bone, group));
+            root.Children.Add(group);
+        }
+    }
+
     /// <summary>Re-applies bone hiding after <see cref="HiddenBoneIds"/> changed.</summary>
     public void RefreshVisibility()
     {
         if (_model == null) return;
-        foreach (var (obj, group) in _objectGroups) group.Transform = GroupTransform(obj);
+        PlaceGroups();
         RebuildBones();
         UpdateLabels();
     }
@@ -336,6 +464,7 @@ public sealed class SceneView : Grid
             _meshModels[mesh] = list;
             root.Children.Add(group);
         }
+        AddTurrets(root);
         _meshVisual.Content = root;
         UpdateHighlight();
     }
@@ -449,6 +578,7 @@ public sealed class SceneView : Grid
     {
         if (!_settings.ShowGrid || _model == null) { _gridVisual.Content = null; return; }
         double step = Math.Pow(10, Math.Floor(Math.Log10(_modelRadius / 2)));
+        _gridStep = (float)step;
         int count = (int)Math.Ceiling(_modelRadius * 1.5 / step);
         double ext = count * step, th = step * 0.008;
         var b = new MeshBuilder();
@@ -772,9 +902,11 @@ public sealed class SceneView : Grid
             var proxies = string.Join(", ", _model.Proxies.Where(x => x.Bone == bone).Select(x => x.Name));
             HoverText?.Invoke($"Bone {bone}: {_model.Bones[bone].Name}" + (proxies.Length > 0 ? $"   proxies: {proxies}" : ""));
         }
-        else if (HitMain(p) is GeometryModel3D mg && _meshHits.TryGetValue(mg, out var mh))
+        else if (HitMain(p) is not GeometryModel3D mg) HoverText?.Invoke("");
+        else if (_turretHits.TryGetValue(mg, out int tb))
+            HoverText?.Invoke($"Turret {Turrets.On(_model, tb)?.FileName} on {_model.Bones[tb].Name}");
+        else if (_meshHits.TryGetValue(mg, out var mh))
             HoverText?.Invoke($"Mesh {mh.mesh.Name}  (sub-mesh {mh.sub}: {mh.mesh.SubMeshes[mh.sub].Shader})");
-        else HoverText?.Invoke("");
     }
 
     void Pick(Point p)
@@ -785,7 +917,13 @@ public sealed class SceneView : Grid
             SelectionRequested?.Invoke(Selection.OfBone(bone));
             return;
         }
-        if (HitMain(p) is GeometryModel3D mg && _meshHits.TryGetValue(mg, out var mh))
+        var main = HitMain(p);
+        if (main != null && _turretHits.TryGetValue(main, out int turretBone))
+        {
+            SelectionRequested?.Invoke(Selection.OfBone(turretBone));
+            return;
+        }
+        if (main is GeometryModel3D mg && _meshHits.TryGetValue(mg, out var mh))
         {
             bool sub = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
             SelectionRequested?.Invoke(sub ? Selection.OfSubMesh(mh.mesh, mh.sub) : Selection.OfObject(mh.mesh));
@@ -795,7 +933,7 @@ public sealed class SceneView : Grid
     }
 
     GeometryModel3D? HitOverlay(Point p) => Hit(_overlay, p, g => _boneHits.ContainsKey(g) || _gizmoHits.ContainsKey(g));
-    GeometryModel3D? HitMain(Point p) => Hit(_main, p, g => _meshHits.ContainsKey(g));
+    GeometryModel3D? HitMain(Point p) => Hit(_main, p, g => _meshHits.ContainsKey(g) || _turretHits.ContainsKey(g));
 
     static GeometryModel3D? Hit(Viewport3D vp, Point p, Func<GeometryModel3D, bool> pickable)
     {
@@ -823,7 +961,7 @@ public sealed class SceneView : Grid
         _pose = abs;
         _poseVisible = visible;
 
-        foreach (var (obj, group) in _objectGroups) group.Transform = GroupTransform(obj);
+        PlaceGroups();
 
         if (abs != null || wasPosed)
         {

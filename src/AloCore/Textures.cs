@@ -343,6 +343,21 @@ public sealed class TextureResolver
         return false;
     }
 
+    /// <summary>Loads an ALO by file name from Art\Models or the MEGs, in the same order as textures.</summary>
+    public (byte[] data, string source, string? path)? LoadModelFile(string fileName)
+    {
+        foreach (var layer in _layers)
+        {
+            var folder = layer.DataFolder == null ? layer.Folders.FirstOrDefault() : Path.Combine(layer.DataFolder, "Art", "Models");
+            if (folder != null && File.Exists(Path.Combine(folder, fileName)))
+                return (File.ReadAllBytes(Path.Combine(folder, fileName)), layer.DataFolder == null ? layer.Label : $"{layer.Label}: Art\\Models", Path.Combine(folder, fileName));
+            foreach (var meg in layer.Megs)
+                if (meg.Find(@"DATA\ART\MODELS\" + fileName.ToUpperInvariant()) is { } e)
+                    return (meg.Read(e), $"{layer.Label}: {Path.GetFileName(meg.Path)}", null);
+        }
+        return null;
+    }
+
     /// <summary>Finds a model inside the configured MEG archives (for "open from MEG").</summary>
     public IEnumerable<(MegArchive meg, MegArchive.Entry entry)> ModelsInMegs() =>
         Megs.SelectMany(m => m.Entries.Where(e => e.Name.EndsWith(".ALO", StringComparison.OrdinalIgnoreCase)).Select(e => (m, e)));
