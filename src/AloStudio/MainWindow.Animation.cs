@@ -178,7 +178,7 @@ public partial class MainWindow
         if (newLocation && App.SnapLog == null)
         {
             var name = Path.GetFileNameWithoutExtension(modelPath);
-            if (MessageBox.Show(this, $"Also save the model's {_anims.Count} animations as {name}_*.ALA next to it?\n\nThey are updated to match the model's bones (renamed, re-sorted, deleted, moved) and scale.",
+            if (MessageBox.Show(this, $"Also save the model's {_anims.Count} animations as {name}_*.ALA next to it?\n\nThey are updated to match the model's bones (added, renamed, re-sorted, deleted, moved) and scale. Without them {name} has no animations.",
                     "Save animations", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         }
         var notes = new List<string>();

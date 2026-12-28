@@ -84,6 +84,9 @@ public partial class MainWindow : Window
     void SetDocument(Document doc, string? texturesFor = null)
     {
         if (_doc != null) _doc.Changed -= OnDocChanged;
+        _weapon?.Close();
+        _weaponMuzzle = WeaponSwap.DefaultMuzzle;
+        _saveUnderNewName = false;
         _doc = doc;
         _doc.Changed += OnDocChanged;
         _view.HiddenBoneIds.Clear();
@@ -108,19 +111,26 @@ public partial class MainWindow : Window
 
     bool SaveDocument(string? path)
     {
-        if (_doc == null) return false;
+        if (_doc == null || !FinishWeaponBeforeSaving()) return false;
+        if (_saveUnderNewName && path != null && _doc.Path != null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(_doc.Path), StringComparison.OrdinalIgnoreCase)) path = null;
         if (path == null)
         {
-            var dlg = new SaveFileDialog { Filter = "Alamo model (*.alo)|*.alo", FileName = _doc.Path != null ? Path.GetFileName(_doc.Path) : _suggestedName ?? "NEW_MODEL.ALO" };
+            var dlg = new SaveFileDialog { Filter = "Alamo model (*.alo)|*.alo", FileName = _doc.Path != null ? Path.GetFileNameWithoutExtension(_doc.Path) + (_saveUnderNewName ? "_Armed" : "") + Path.GetExtension(_doc.Path) : _suggestedName ?? "NEW_MODEL.ALO" };
             if (_doc.Path != null) dlg.InitialDirectory = Path.GetDirectoryName(_doc.Path);
             if (dlg.ShowDialog(this) != true) return false;
             path = dlg.FileName;
+            if (_saveUnderNewName && string.Equals(Path.GetFullPath(path), Path.GetFullPath(_doc.Path!), StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(this, "The model has a new weapon. Choose another name, so the original and its animations stay as they are.", "Save", MessageBoxButton.OK, MessageBoxImage.Information);
+                return false;
+            }
         }
         var issues = Editing.Validate(_doc.Model);
         bool newLocation = _doc.Path == null || !string.Equals(Path.GetFullPath(_doc.Path), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
         try
         {
             _doc.Save(path, backup: true);
+            _saveUnderNewName = false;
             RememberTurrets(path, _doc.Model);
             _settings.AddRecent(path);
             RebuildRecentMenu();
@@ -258,6 +268,7 @@ public partial class MainWindow : Window
         if (kind != ChangeKind.Transforms || !before.Equals(_sel)) _view.SetSelection(_sel);
         if (kind != ChangeKind.Transforms) RebuildTree();
         if (!_dragging) ShowProperties();
+        _weapon?.RefreshState();
         UpdateTitle();
     }
 

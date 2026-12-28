@@ -85,6 +85,26 @@ public partial class MainWindow
                     w.Close();
                     break;
                 }
+                case "weaponpreview": // as weapon, but stops before placing it
+                case "weapon": // weapon SOURCE.alo MESH,MESH BONE [OUT.png|-] [REMOVE,REMOVE]; then drag / weaponscale N / weaponapply
+                {
+                    Select(Selection.OfBone(m.FindBone(a[3])), false);
+                    Weapon_Click(this, new RoutedEventArgs());
+                    _weapon!.LoadSource(a[1].Replace("%20", " "));
+                    _weapon.Tick(a[2].Replace("%20", " ").Split(','));
+                    if (a.Length > 5) _weapon.TickOld(a[5].Replace("%20", " ").Split(','));
+                    if (a.Length > 4 && a[4] != "-")
+                    {
+                        SnapWeaponWindow(a[4]);
+                    }
+                    if (a[0] == "weapon") _weapon.PlaceWeapon();
+                    break;
+                }
+                case "weaponwindow": SnapWeaponWindow(a[1]); break;
+                case "weaponclick": _weapon!.ClickDonor(double.Parse(a[1], Fmt.Inv), double.Parse(a[2], Fmt.Inv)); break;
+                case "weapontype": _weapon!.TypeScale(a[1]); break;
+                case "weaponscale": Edit("Scale weapon", ChangeKind.Structure, mm => WeaponSwap.SetScale(mm, float.Parse(a[1], Fmt.Inv))); break;
+                case "weaponapply": ApplyWeapon(); break;
                 case "particles": // particles NAME|proj:NAME|file:PATH OUT.png [command, command, ...]
                 {
                     var w = OpenParticles();
@@ -157,5 +177,17 @@ public partial class MainWindow
                 case "scale": Edit("Scale", ChangeKind.Geometry, mm => Editing.ScaleModel(mm, float.Parse(a[1], Fmt.Inv))); break;
             }
         }
+    }
+
+    void SnapWeaponWindow(string path)
+    {
+        Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        _weapon!.UpdateLayout();
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)_weapon.ActualWidth, (int)_weapon.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bmp.Render(_weapon);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = System.IO.File.Create(path);
+        enc.Save(fs);
     }
 }

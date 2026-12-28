@@ -104,6 +104,22 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
 - An ALO cannot store which turrets belong to it. ALO Studio remembers them in its own settings when you save the model.
   A turret taken from a MEG is only remembered once its files have been created.
 
+### Weapons from other models
+- Create > Weapon from another Model takes the weapon out of one model and puts it on a bone of the open one. Pick the
+  donor from disk or a MEG and check the ticked weapon meshes, the bone that holds the weapon, its muzzle bone and the
+  target bone. Old weapon meshes can be removed in the same step; their bones stay.
+- The window shows the donor in 3D with the ticked meshes in green; clicking a part ticks or unticks it. The main view
+  previews the change before anything is edited: the new weapon in green on its bone, meshes to be removed in red. Pick an
+  animation to see the new weapon in the character's hands. The colors can be switched off.
+- The weapon hangs on a temporary bone (`WEAPON_PLACEMENT`) while you move and rotate it in the main view. The scale is
+  typed in the window. The muzzle bone can be moved on its own, and its arrow (+X) must point where the weapon fires.
+  A donor without a muzzle bone gets one at the far end of the weapon.
+- Apply writes the placement into the vertices, attaches the meshes to the target bone and removes the temporary bone.
+  An existing bone with the muzzle's name is replaced.
+- Weapons skinned to the donor's bones become rigid: `RSkin` shaders turn into their `Mesh` counterparts and parts such
+  as a spinning barrel no longer move by themselves. The window lists this and any texture your mod does not have.
+- The first save after adding a weapon asks for a new name, so the original model and its animations stay as they are.
+
 ### Bone visibility
 - Each bone in the list has a checkbox that hides it in the view together with its child bones (Ctrl+click hides
   only that bone) and the meshes attached to them. This only affects the view; the file's own Visible flag is in
@@ -118,6 +134,9 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
 - Animations stay linked to the model's bones. When you save, they are rewritten for renamed, re-sorted and deleted
   bones (tracks of deleted bones are dropped) and for Scale Model. Files that did not change are left alone; changed
   files get a one-time `.bak`. Save As under a new name offers to write `NEWNAME_*.ALA` copies.
+- New bones get a track that holds them still in every linked animation.
+- An animation belongs to the model with the longest matching name: `TROOPER_COMMANDER_IDLE_00.ALA` is left to
+  `TROOPER_COMMANDER.ALO` and does not show up in, or change with, `TROOPER.ALO`.
 - Moving, rotating or scaling an animated bone carries the change into its tracks, so an idle animation no longer
   snaps the bone back to where it was. Every key gets the same change the bone got (in the parent's space); the motion
   itself stays as it was. A pure move only changes the track's offset. A rotation rewrites that track's rotation
@@ -146,7 +165,7 @@ The layout below was worked out from the shipped models:
 
 ## Layout
 
-- `src/AloCore`: format library with no UI (chunk reader/writer, model, editing operations, collision trees, animations, OBJ, MEG, DDS/TGA, hardpoint XML, turrets, particle effects).
+- `src/AloCore`: format library with no UI (chunk reader/writer, model, editing operations, collision trees, animations, OBJ, MEG, DDS/TGA, hardpoint XML, turrets, weapon swaps, particle effects).
 - `src/AloStudio`: the WPF application.
   
 ## Credits
@@ -157,7 +176,8 @@ comes from that project. The editing workflow is modeled on Astromech. No Astrom
 ## Not yet supported
 
 - Turning turrets and raising barrels in the preview; they are shown at rest.
-- Editing animation keyframes or creating new animations.
+- Editing animation keyframes, creating new animations or copying animations between models.
+- Adjusting a new weapon while an animation pose is shown, or scaling it with a gizmo.
 - Reparenting an animated bone carries its rest offset into the tracks, but the motion is only exact when neither
   the old nor the new parent moves in that animation.
 - Non-uniform scale on an animated bone is carried over approximately (tracks only hold uniform scale per key).

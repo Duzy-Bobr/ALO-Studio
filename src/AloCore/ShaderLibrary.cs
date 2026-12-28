@@ -69,6 +69,14 @@ public static class ShaderLibrary
 
     public static string VertexFormatFor(string shader) => Find(shader)?.VertexFormat ?? "alD3dVertNU2";
 
+    /// <summary>The shader and vertex format for a skinned sub-mesh that becomes rigid. Parameters are the same in both.</summary>
+    public static (string shader, string format) RigidCounterpart(string shader, string format)
+    {
+        if (!shader.StartsWith("RSkin", StringComparison.OrdinalIgnoreCase)) return (shader, format.Replace("RSkin", ""));
+        var rigid = "Mesh" + shader["RSkin".Length..];
+        return (rigid, Find(rigid)?.VertexFormat ?? format.Replace("RSkin", ""));
+    }
+
     public static List<ShaderParam> DefaultParams(string shader)
     {
         var info = Find(shader);

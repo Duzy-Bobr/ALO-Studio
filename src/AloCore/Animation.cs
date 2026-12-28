@@ -42,6 +42,32 @@ public sealed class AnimTrack
         M(17) is { Data.Length: >= 8 } m ? AloAnimation.UnpackQuat(m.Data, 0) :
         Chunks.FirstOrDefault(c => c.Type == 0x1006 && c.Data.Length == 8) is { } c ? AloAnimation.UnpackQuat(c.Data, 0) : Quaternion.Identity;
 
+    /// <summary>
+    /// A track that holds a bone still at <paramref name="relative"/>, laid out like the other tracks of a v1 or v2 file.
+    /// Returns null when the transform is not a scale/rotation/translation.
+    /// </summary>
+    public static AnimTrack? Constant(string bone, int index, Matrix4x4 relative, int version)
+    {
+        if (!Matrix4x4.Decompose(relative, out var scale, out var rotation, out var translation)) return null;
+        var rot = AloAnimation.PackQuat(rotation);
+        var t = new AnimTrack();
+        void Add(byte type, byte[] data) => t.Minis.Add(new MiniChunk(type, data));
+        Add(4, Bin.StrBytes(bone));
+        Add(5, Bin.U32Bytes((uint)index));
+        Add(10, Bin.U32Bytes(1)); // meaning unknown; shipped tracks have 0 or 1, and 1 works in game
+        Add(6, Bin.V3Bytes(translation));
+        Add(7, new byte[12]);
+        Add(8, Bin.V3Bytes(scale));
+        Add(9, new byte[12]);
+        if (version == 2)
+        {
+            for (byte type = 14; type <= 16; type++) Add(type, new byte[] { 0xFF, 0xFF });
+            Add(17, rot);
+        }
+        else t.Chunks.Add(new ChunkNode(0x1006, rot));
+        return t;
+    }
+
     public AnimTrack Clone() => new()
     {
         Minis = Minis.Select(m => new MiniChunk(m.Type, (byte[])m.Data.Clone())).ToList(),
@@ -304,6 +330,13 @@ public sealed class AloAnimation
         BitConverter.TryWriteBytes(d.AsSpan(o + 4), Q(rel.Z, scale.Z));
     }
 
+    internal static byte[] PackQuat(Quaternion q)
+    {
+        var d = new byte[8];
+        PackQuat(d, 0, Quaternion.Normalize(q));
+        return d;
+    }
+
     static void PackQuat(byte[] d, int o, Quaternion q)
     {
         static short Q(float v) => (short)Math.Clamp(MathF.Round(v * 32767f), -32767, 32767);
@@ -376,16 +409,40 @@ public sealed class AnimationPlayer
     }
 }
 
-/// <summary>Finds the animations that belong to a model (MODEL_*.ALA next to it).</summary>
+/// <summary>
+/// Finds the animations that belong to a model (MODEL_*.ALA next to it). When the folder also holds a model with a longer
+/// matching name, the file is that one's: TROOPER_COMMANDER_IDLE_00 belongs to TROOPER_COMMANDER, not to TROOPER.
+/// </summary>
 public static class AnimationFiles
 {
+    /// <summary>Whether a model name longer than <paramref name="model"/> also fits the animation. Names come without extension.</summary>
+    internal static bool BelongsToLonger(string anim, string model, Func<string, bool> isModel)
+    {
+        for (int cut = anim.LastIndexOf('_'); cut > model.Length; cut = anim.LastIndexOf('_', cut - 1))
+            if (isModel(anim[..cut])) return true;
+        return false;
+    }
+
+    /// <summary>Particle systems share the .ALO extension but own no animations.</summary>
+    static bool IsModelFile(string path)
+    {
+        if (!File.Exists(path)) return false;
+        using var fs = File.OpenRead(path);
+        var head = new byte[4];
+        return fs.ReadAtLeast(head, 4, throwOnEndOfStream: false) == 4 && Bin.U32(head, 0) == 0x200;
+    }
+
     public static List<string> FindFor(string modelPath)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(modelPath))!;
         var prefix = Path.GetFileNameWithoutExtension(modelPath) + "_";
         if (!Directory.Exists(dir)) return new();
+        var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool IsModel(string name) => known.TryGetValue(name, out var is_) ? is_ : known[name] = IsModelFile(Path.Combine(dir, name + ".alo"));
+        var self = Path.GetFileNameWithoutExtension(modelPath);
         return Directory.EnumerateFiles(dir, prefix + "*.ala", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive })
-            .Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && !BelongsToLonger(Path.GetFileNameWithoutExtension(f), self, IsModel))
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
     }
 

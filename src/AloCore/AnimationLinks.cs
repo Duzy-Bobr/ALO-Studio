@@ -7,6 +7,7 @@ namespace AloCore;
 /// when it was loaded, so the file can be rewritten after bones are renamed, re-sorted, deleted or the model scaled.
 /// Also remembers each driven bone's bind transform, so moving, rotating or scaling an animated bone (or reparenting
 /// it) carries over into its tracks instead of the animation snapping the bone back in game.
+/// Bones added since loading get a track that holds them still, because the game's animations carry one for every bone.
 /// The rewrite always starts from the animation as loaded, so saving twice never applies a change twice.
 /// </summary>
 public sealed class LinkedAnimation
@@ -16,6 +17,7 @@ public sealed class LinkedAnimation
     public string? FilePath { get; }       // null when it came from a MEG archive
     public AloAnimation Original { get; }
     readonly int?[] _trackBones;
+    readonly HashSet<int> _bonesAtLoad;
     readonly Matrix4x4[] _trackBind; // bind transform (relative to parent) of each matched track's bone at load time
 
     public LinkedAnimation(string name, string suffix, string? filePath, AloAnimation anim, AloModel model)
@@ -24,6 +26,7 @@ public sealed class LinkedAnimation
         Suffix = suffix;
         FilePath = filePath;
         Original = anim;
+        _bonesAtLoad = model.Bones.Select(b => b.Id).ToHashSet();
         _trackBones = new int?[anim.Tracks.Count];
         _trackBind = new Matrix4x4[anim.Tracks.Count];
         for (int i = 0; i < anim.Tracks.Count; i++)
@@ -78,6 +81,20 @@ public sealed class LinkedAnimation
             else
                 notes.Add($"track of {model.Bones[b].Name} follows the bone's new transform" + (approx ? " (non-uniform scale, approximate)" : ""));
         }
+
+        for (int b = 1; b < model.Bones.Count; b++)
+        {
+            var bone = model.Bones[b];
+            if (_bonesAtLoad.Contains(bone.Id)) continue;
+            if (AnimTrack.Constant(bone.Name, b, bone.Relative, a.Version) is not { } track)
+            {
+                notes.Add($"no track for new bone {bone.Name}: its transform is not a plain move, turn and scale");
+                continue;
+            }
+            int at = a.Tracks.FindIndex(t => t.BoneIndex > b); // tracks are stored in bone order
+            a.Tracks.Insert(at < 0 ? a.Tracks.Count : at, track);
+            notes.Add($"added a track for new bone {bone.Name}");
+        }
         return a;
     }
 
@@ -119,10 +136,15 @@ public sealed class LinkedAnimation
         var prefix = Path.Combine(dir, Path.GetFileNameWithoutExtension(modelEntryName) + "_");
         var list = new List<LinkedAnimation>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var meg in megs.Reverse())
+        var archives = megs.Reverse().ToList();
+        var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool IsModel(string name) => known.TryGetValue(name, out var is_) ? is_ : known[name] =
+            archives.Any(g => g.Find(name + ".ALO") is { } e && !ParticleEffect.IsParticleFile(g.Read(e)));
+        foreach (var meg in archives)
             foreach (var e in meg.Entries)
             {
-                if (!e.Name.EndsWith(".ALA", StringComparison.OrdinalIgnoreCase) || !e.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !seen.Add(e.Name)) continue;
+                if (!e.Name.EndsWith(".ALA", StringComparison.OrdinalIgnoreCase) || !e.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    || AnimationFiles.BelongsToLonger(Path.ChangeExtension(e.Name, null), prefix[..^1], IsModel) || !seen.Add(e.Name)) continue;
                 try
                 {
                     var suffix = AnimationFiles.Suffix(e.Name, modelEntryName);

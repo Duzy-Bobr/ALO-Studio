@@ -30,6 +30,7 @@ public sealed class Settings
     /// <summary>Turrets placed on each model (by model path). The ALO format has no place for them.</summary>
     public Dictionary<string, List<TurretLink>> ModelTurrets { get; set; } = new();
     public string? LastTurretFolder { get; set; }
+    public string? LastWeaponFolder { get; set; }
     public bool ShowTurrets { get; set; } = true;
     public bool ShowProxies { get; set; } = true;
     public bool ShowHiddenProxies { get; set; } = false;

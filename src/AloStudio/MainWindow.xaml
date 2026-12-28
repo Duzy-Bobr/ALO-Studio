@@ -38,6 +38,7 @@
                 <MenuItem Header="_Light on Selected Bone" Click="AddLight_Click"/>
                 <Separator/>
                 <MenuItem Header="_Turrets on Hardpoints..." Click="Turrets_Click" InputGestureText="Ctrl+T"/>
+                <MenuItem Header="_Weapon from another Model..." Click="Weapon_Click" ToolTip="Take a weapon out of another model and put it on a bone"/>
                 <Separator/>
                 <MenuItem Header="Mesh: Bo_x..." Click="AddBox_Click"/>
                 <MenuItem Header="Mesh: P_lane..." Click="AddPlane_Click"/>

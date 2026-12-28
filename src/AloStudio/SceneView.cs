@@ -12,6 +12,15 @@ namespace AloStudio;
 
 public enum GizmoMode { Move, Rotate }
 
+/// <summary>How a mesh is tinted to show what an edit does with it.</summary>
+public enum MeshMark { Added, Removed, Focus, Dimmed }
+
+/// <summary>A bone pointed out by name, with its aim arrow if <paramref name="Aim"/> is set.</summary>
+public sealed record BoneMark(int Bone, string Label, bool Aim = false);
+
+/// <summary>Meshes shown on a bone without being part of the model yet.</summary>
+public sealed record GhostMeshes(IReadOnlyList<Mesh> Meshes, Matrix4x4 Muzzle, int Bone, float Scale);
+
 /// <summary>
 /// 3D view of an ALO model. Two stacked viewports: the model below, and an overlay above it for
 /// bones and the gizmo so they are never hidden inside geometry.
@@ -29,6 +38,8 @@ public sealed class SceneView : Grid
     readonly ModelVisual3D _boneVisual = new();
     readonly ModelVisual3D _gizmoVisual = new();
     readonly ModelVisual3D _axesVisual = new();
+    readonly ModelVisual3D _ghostVisual = new();
+    readonly ModelVisual3D _ghostAimVisual = new();
 
     /// <summary>Bones hidden in the view (by <see cref="Bone.Id"/>): their markers and the meshes on them are not drawn.</summary>
     public HashSet<int> HiddenBoneIds { get; } = new();
@@ -106,6 +117,7 @@ public sealed class SceneView : Grid
         _main.Children.Add(_lightVisual);
         _main.Children.Add(_gridVisual);
         _main.Children.Add(_meshVisual);
+        _main.Children.Add(_ghostVisual);
         _main.Children.Add(_proxies.Visual); // after the meshes: see-through
         _proxyTimer.Tick += (_, _) => PlayProxies();
         Unloaded += (_, _) => _proxyTimer.Stop();
@@ -116,6 +128,7 @@ public sealed class SceneView : Grid
         _overlay.Children.Add(new ModelVisual3D { Content = overlayLights });
         _overlay.Children.Add(_boneVisual);
         _overlay.Children.Add(_axesVisual);
+        _overlay.Children.Add(_ghostAimVisual);
         _overlay.Children.Add(_gizmoVisual);
 
         Children.Add(_main);
@@ -138,6 +151,72 @@ public sealed class SceneView : Grid
         if (frame) FrameAll();
     }
 
+    // ---------------------------------------------------------------- marks: what an edit adds, removes and where
+
+    Dictionary<Mesh, MeshMark> _marks = new();
+    IReadOnlyList<BoneMark> _boneMarks = Array.Empty<BoneMark>();
+    GhostMeshes? _ghost;
+
+    /// <summary>Views that only show something have no gizmo.</summary>
+    public bool ShowGizmo { get; init; } = true;
+
+    /// <summary>Tints meshes, names bones and shows meshes that are not in the model yet. Marked meshes are drawn even if their kind is hidden.</summary>
+    public void SetMarks(Dictionary<Mesh, MeshMark>? marks, IReadOnlyList<BoneMark>? bones = null, GhostMeshes? ghost = null)
+    {
+        _marks = marks ?? new();
+        _boneMarks = bones ?? Array.Empty<BoneMark>();
+        _ghost = ghost;
+        if (_model == null) return;
+        RebuildMeshes();
+        ScaleBoneMarkers();
+        UpdateLabels();
+    }
+
+    bool IsMarked(Mesh m) => _marks.TryGetValue(m, out var k) && k != MeshMark.Dimmed;
+
+    void RebuildGhost()
+    {
+        _ghostVisual.Content = null;
+        if (_ghost == null) return;
+        var root = new Model3DGroup();
+        foreach (var mesh in _ghost.Meshes)
+            foreach (var s in mesh.SubMeshes.Where(s => s.Vertices.Length > 0 && s.Indices.Length >= 3))
+            {
+                var mat = Tinted(MaterialFor(mesh, s).front, AddedTint);
+                root.Children.Add(new GeometryModel3D(GeometryFor(s), mat) { BackMaterial = mat });
+            }
+        _ghostVisual.Content = root;
+        PlaceGhost();
+    }
+
+    void PlaceGhost()
+    {
+        _ghostAimVisual.Content = null;
+        if (_ghost is not { } g || g.Bone < 0 || g.Bone >= Eff.Length || _ghostVisual.Content == null) return;
+        var world = Matrix4x4.CreateScale(g.Scale) * Eff[g.Bone];
+        _ghostVisual.Content.Transform = NotShownNow(g.Bone) ? Hidden : new MatrixTransform3D(ToMedia(world));
+        var muzzle = g.Muzzle * world;
+        var o = muzzle.Translation;
+        var x = Unit(muzzle.M11, muzzle.M12, muzzle.M13);
+        float s = MarkerSize;
+        var b = new MeshBuilder();
+        b.Cylinder(o, o + x * s * 9.6f, s * 0.15f, 6);
+        b.Cone(o + x * s * 9.6f, o + x * s * 12, s * 0.45f, 8);
+        _ghostAimVisual.Content = new GeometryModel3D(b.Build(), LitMaterial(Color.FromRgb(255, 170, 40)));
+    }
+
+    /// <summary>Fits the view to some of the model's meshes.</summary>
+    public void FrameMeshes(IReadOnlyCollection<Mesh> meshes)
+    {
+        if (meshes.Count == 0 || _model == null) { FrameAll(); return; }
+        var min = new NVec3(float.MaxValue); var max = new NVec3(float.MinValue);
+        foreach (var m in meshes)
+            foreach (var c in Corners(m.BoundsMin, m.BoundsMax)) { var p = NVec3.Transform(c, ObjectMatrix(m)); min = NVec3.Min(min, p); max = NVec3.Max(max, p); }
+        _target = (min + max) / 2;
+        _dist = Math.Max(_modelRadius * 0.05f, (max - min).Length() * 1.3f);
+        UpdateCamera();
+    }
+
     public void SetSelection(Selection sel)
     {
         _selection = sel;
@@ -154,6 +233,7 @@ public sealed class SceneView : Grid
         {
             _meshVisual.Content = null; _boneVisual.Content = null; _gizmoVisual.Content = null; _gridVisual.Content = null;
             _labels.Children.Clear();
+            _ghostVisual.Content = null; _ghostAimVisual.Content = null;
             SyncProxies();
             return;
         }
@@ -259,6 +339,7 @@ public sealed class SceneView : Grid
         }
         RebuildGizmo();
         ScaleBoneMarkers();
+        PlaceGhost();
         UpdateLabels();
         DrawProxies();
     }
@@ -299,7 +380,7 @@ public sealed class SceneView : Grid
     bool IsShadow(SubMesh s) => s.Shader.Contains("Shadow", StringComparison.OrdinalIgnoreCase);
     bool IsCollision(SubMesh s) => s.Shader.Contains("Collision", StringComparison.OrdinalIgnoreCase);
 
-    bool IsMeshShown(Mesh m) => (!m.Hidden || _settings.ShowHiddenMeshes) && m.SubMeshes.Any(IsSubShown);
+    bool IsMeshShown(Mesh m) => IsMarked(m) || (!m.Hidden || _settings.ShowHiddenMeshes) && m.SubMeshes.Any(IsSubShown);
     bool IsSubShown(SubMesh s) => (!IsShadow(s) || _settings.ShowShadowMeshes) && (!IsCollision(s) || _settings.ShowCollisionMeshes);
 
     Matrix4x4 ObjectMatrix(SceneObject o)
@@ -322,6 +403,7 @@ public sealed class SceneView : Grid
     {
         foreach (var (obj, group) in _objectGroups) group.Transform = GroupTransform(obj);
         foreach (var (bone, group) in _turretGroups) group.Transform = TurretTransform(bone);
+        PlaceGhost();
     }
 
     bool NotShownNow(int bone) => BoneHidden(bone) || (_poseVisible != null && bone < _poseVisible.Length && !_poseVisible[bone]);
@@ -445,7 +527,8 @@ public sealed class SceneView : Grid
         _objectGroups.Clear();
         _meshModels.Clear();
         var root = new Model3DGroup();
-        foreach (var mesh in _model!.Meshes)
+        // dimmed meshes last: see-through surfaces hide what is drawn after them
+        foreach (var mesh in _model!.Meshes.OrderBy(m => _marks.GetValueOrDefault(m) == MeshMark.Dimmed))
         {
             if (!IsMeshShown(mesh)) continue;
             var group = new Model3DGroup { Transform = GroupTransform(mesh) };
@@ -453,9 +536,17 @@ public sealed class SceneView : Grid
             for (int i = 0; i < mesh.SubMeshes.Count; i++)
             {
                 var s = mesh.SubMeshes[i];
-                if (!IsSubShown(s) || s.Vertices.Length == 0 || s.Indices.Length < 3) continue;
+                if (!(IsSubShown(s) || IsMarked(mesh)) || s.Vertices.Length == 0 || s.Indices.Length < 3) continue;
                 var (front, back) = MaterialFor(mesh, s);
-                var g = new GeometryModel3D(GeometryFor(s), front) { BackMaterial = back };
+                if (_marks.TryGetValue(mesh, out var mark))
+                    front = back = mark switch
+                    {
+                        MeshMark.Added => Tinted(front, AddedTint),
+                        MeshMark.Removed => Tinted(front, RemovedTint),
+                        MeshMark.Focus => Tinted(front, FocusTint),
+                        _ => DimmedMaterial,
+                    };
+                var g = new GeometryModel3D(_pose != null && s.IsSkinned ? SkinnedGeometry(s, Eff) : GeometryFor(s), front) { BackMaterial = back };
                 group.Children.Add(g);
                 _meshHits[g] = (mesh, i);
                 list.Add((g, front, back));
@@ -466,6 +557,7 @@ public sealed class SceneView : Grid
         }
         AddTurrets(root);
         _meshVisual.Content = root;
+        RebuildGhost();
         UpdateHighlight();
     }
 
@@ -541,12 +633,33 @@ public sealed class SceneView : Grid
         return result;
     }
 
-    static readonly Material HighlightMaterial = CreateHighlight();
-    static Material CreateHighlight()
+    static readonly Material HighlightMaterial = Glow(Color.FromArgb(55, 255, 170, 30));
+    static readonly Material AddedTint = Glow(Color.FromArgb(55, 40, 255, 90));
+    static readonly Material RemovedTint = Glow(Color.FromArgb(120, 255, 40, 40));
+    static readonly Material FocusTint = Glow(Color.FromArgb(110, 255, 190, 40));
+    static readonly Material DimmedMaterial = Dimmed();
+
+    static Material Glow(Color c)
     {
-        var m = new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(55, 255, 170, 30)));
+        var m = new EmissiveMaterial(new SolidColorBrush(c));
         m.Freeze();
         return m;
+    }
+
+    static Material Dimmed()
+    {
+        var m = new DiffuseMaterial(new SolidColorBrush(Color.FromArgb(60, 170, 180, 195)));
+        m.Freeze();
+        return m;
+    }
+
+    static Material Tinted(Material material, Material tint)
+    {
+        var g = new MaterialGroup();
+        g.Children.Add(material);
+        g.Children.Add(tint);
+        g.Freeze();
+        return g;
     }
 
     void UpdateHighlight()
@@ -643,7 +756,7 @@ public sealed class SceneView : Grid
 
     void ScaleBoneMarkers()
     {
-        if (_model == null || _boneMarkers.Length != _model.Bones.Count || _abs.Length != _model.Bones.Count) return;
+        if (_model == null || _boneMarkers.Length != _model.Bones.Count || _abs.Length != _model.Bones.Count) { RebuildAimAxes(); return; }
         float s = MarkerSize;
         for (int i = 0; i < _boneMarkers.Length; i++)
         {
@@ -677,7 +790,7 @@ public sealed class SceneView : Grid
         var eff = Eff;
         for (int i = 0; i < _model.Bones.Count; i++)
         {
-            bool show = i == sel || (_settings.ShowHardpointAxes && _settings.ShowBones && IsAimBone(_model.Bones[i].Name));
+            bool show = i == sel || _boneMarks.Any(b => b.Aim && b.Bone == i) || (_settings.ShowHardpointAxes && _settings.ShowBones && IsAimBone(_model.Bones[i].Name));
             if (!show || BoneHidden(i)) continue;
             var m = i == sel && _drag == Drag.Gizmo ? _dragPreviewWorld : eff[i];
             var o = m.Translation;
@@ -719,7 +832,7 @@ public sealed class SceneView : Grid
         _gizmoHits.Clear();
         if (_model == null) { _gizmoVisual.Content = null; return; }
         int bone = _selection.GizmoBone(_model);
-        if (bone < 0 || bone >= _abs.Length || _pose != null) { _gizmoVisual.Content = null; return; }
+        if (!ShowGizmo || bone < 0 || bone >= _abs.Length || _pose != null) { _gizmoVisual.Content = null; return; }
 
         var world = _drag == Drag.Gizmo ? _dragPreviewWorld : _abs[bone];
         var o = world.Translation;
@@ -792,15 +905,16 @@ public sealed class SceneView : Grid
         for (int i = 0; i < _model.Bones.Count && shown < 600; i++)
         {
             bool sel = i == selBone;
-            if (MarkerHidden(i)) continue;
-            if (!sel && !(_settings.ShowBones && _settings.ShowBoneNames)) continue;
+            var mark = _boneMarks.FirstOrDefault(b => b.Bone == i);
+            if (mark == null && MarkerHidden(i)) continue;
+            if (!sel && mark == null && !(_settings.ShowBones && _settings.ShowBoneNames)) continue;
             if (!Project(Eff[i].Translation, out var p) || p.X < 0 || p.Y < 0 || p.X > ActualWidth || p.Y > ActualHeight) continue;
             var proxies = _model.Proxies.Where(x => x.Bone == i).Select(x => x.Name).ToList();
-            var text = _model.Bones[i].Name + (proxies.Count > 0 ? "  [" + string.Join(", ", proxies) + "]" : "");
+            var text = _model.Bones[i].Name + (proxies.Count > 0 ? "  [" + string.Join(", ", proxies) + "]" : "") + (mark != null ? $": {mark.Label}" : "");
             var tb = new TextBlock
             {
                 Text = text,
-                Foreground = sel ? Brushes.Yellow : new SolidColorBrush(Color.FromRgb(220, 225, 235)),
+                Foreground = sel ? Brushes.Yellow : mark != null ? Brushes.LightGreen : new SolidColorBrush(Color.FromRgb(220, 225, 235)),
                 FontSize = sel ? 13 : 11,
                 FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal,
                 Background = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)),
@@ -909,7 +1023,7 @@ public sealed class SceneView : Grid
             HoverText?.Invoke($"Mesh {mh.mesh.Name}  (sub-mesh {mh.sub}: {mh.mesh.SubMeshes[mh.sub].Shader})");
     }
 
-    void Pick(Point p)
+    internal void Pick(Point p)
     {
         if (_model == null) return;
         if (HitOverlay(p) is GeometryModel3D g && _boneHits.TryGetValue(g, out int bone))

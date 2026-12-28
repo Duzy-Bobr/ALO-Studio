@@ -185,7 +185,7 @@ public partial class MainWindow
         if (_anims.Count > 0)
         {
             Section($"Animations ({_anims.Count})");
-            Props.Children.Add(new TextBlock { Text = "Kept in sync with bone renames, re-sorting, deletes and Scale Model; rewritten next to the model when you save.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
+            Props.Children.Add(new TextBlock { Text = "Kept in sync with new bones, renames, re-sorting, deletes and Scale Model; rewritten next to the model when you save.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 4) });
             for (int i = 0; i < _anims.Count; i++)
             {
                 var la = _anims[i];
