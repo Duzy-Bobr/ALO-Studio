@@ -43,7 +43,7 @@ public sealed class SceneView : Grid
 
     /// <summary>Bones hidden in the view (by <see cref="Bone.Id"/>): their markers and the meshes on them are not drawn.</summary>
     public HashSet<int> HiddenBoneIds { get; } = new();
-    bool MarkerHidden(int i) => BoneHidden(i) || (_settings.OnlyHardpointMarkers && _model != null && i != _selection.GizmoBone(_model) && !IsAimBone(_model.Bones[i].Name));
+    bool MarkerHidden(int i) => BoneHidden(i) || (_settings.OnlyHardpointMarkers && _model != null && !IsSelected(i) && !IsAimBone(_model.Bones[i].Name));
     bool BoneHidden(int i) => HiddenBoneIds.Count > 0 && _model != null && i >= 0 && i < _model.Bones.Count && HiddenBoneIds.Contains(_model.Bones[i].Id);
 
     /// <summary>Hardpoints, fire points and muzzles: bones whose aim (local +X) matters.</summary>
@@ -62,6 +62,9 @@ public sealed class SceneView : Grid
     TextureResolver? _textures;
     Settings _settings = new();
     Selection _selection = Selection.None;
+    HashSet<int> _selectedBones = new();
+    /// <summary>Selected on its own, in a group, or through the mesh or proxy on it.</summary>
+    bool IsSelected(int bone) => _selectedBones.Contains(bone) || (_model != null && bone == _selection.GizmoBone(_model));
     Matrix4x4[] _abs = Array.Empty<Matrix4x4>();
     // animation preview: posed absolute transforms and per-bone visibility (null = bind pose)
     Matrix4x4[]? _pose;
@@ -86,7 +89,7 @@ public sealed class SceneView : Grid
     float _modelRadius = 50f;
 
     // interaction
-    enum Drag { None, Orbit, Pan, Gizmo }
+    enum Drag { None, Orbit, Pan, Gizmo, Box }
     Drag _drag;
     Point _mouseDown, _mouseLast;
     bool _moved;
@@ -97,6 +100,12 @@ public sealed class SceneView : Grid
     public GizmoMode Mode { get; set; } = GizmoMode.Move;
 
     public event Action<Selection>? SelectionRequested;
+    /// <summary>A bone was clicked with Ctrl: add it to the selection or take it out.</summary>
+    public event Action<int>? BoneToggled;
+    /// <summary>Bones inside a selection box, and whether they are added to the selection. Views without a listener have no box.</summary>
+    public event Action<IReadOnlyList<int>, bool>? BoxSelected;
+    /// <summary>The box asked for with <see cref="BoxArmed"/> was drawn.</summary>
+    public event Action? BoxDisarmed;
     public event Action? GizmoDragStarted;
     public event Action<Matrix4x4>? GizmoDragged;
     public event Action? GizmoDragEnded;
@@ -137,6 +146,7 @@ public sealed class SceneView : Grid
         Children.Add(_main);
         Children.Add(_overlay);
         Children.Add(_labels);
+        Children.Add(_box);
         Children.Add(_cross);
         _cross.Turned += Orbit;
         _cross.AxisClicked += LookFrom;
@@ -225,9 +235,11 @@ public sealed class SceneView : Grid
         UpdateCamera();
     }
 
-    public void SetSelection(Selection sel)
+    /// <param name="bones">All selected bones if there are several; <paramref name="sel"/> is the one with the gizmo.</param>
+    public void SetSelection(Selection sel, IReadOnlyCollection<int>? bones = null)
     {
         _selection = sel;
+        _selectedBones = bones is { Count: > 1 } ? new(bones) : new();
         SyncProxies();
         UpdateHighlight();
         RebuildBones();
@@ -307,6 +319,13 @@ public sealed class SceneView : Grid
             foreach (var c in Corners(mesh.BoundsMin, mesh.BoundsMax)) { var p = NVec3.Transform(c, t); min = NVec3.Min(min, p); max = NVec3.Max(max, p); }
             _target = (min + max) / 2;
             _dist = Math.Max(_modelRadius * 0.05f, (max - min).Length() * 1.4f);
+        }
+        else if (_selectedBones.Count > 0)
+        {
+            var points = _selectedBones.Where(b => b < Eff.Length).Select(b => Eff[b].Translation).ToList();
+            var min = points.Aggregate(NVec3.Min); var max = points.Aggregate(NVec3.Max);
+            _target = (min + max) / 2;
+            _dist = Math.Max(_modelRadius * 0.9f, (max - min).Length() * 1.3f);
         }
         else if (bone >= 0)
         {
@@ -744,7 +763,7 @@ public sealed class SceneView : Grid
 
     Color BoneColor(int i)
     {
-        if (_selection.Kind == SelKind.Bone && _selection.Bone == i) return Color.FromRgb(255, 220, 40);
+        if (_selectedBones.Contains(i) || (_selection.Kind == SelKind.Bone && _selection.Bone == i)) return Color.FromRgb(255, 220, 40);
         if (_selection.Kind == SelKind.Proxy && _selection.Proxy?.Bone == i) return Color.FromRgb(255, 220, 40);
         var m = _model!;
         if (m.Proxies.Any(p => p.Bone == i)) return Color.FromRgb(255, 140, 40);
@@ -793,7 +812,7 @@ public sealed class SceneView : Grid
         for (int i = 0; i < _boneMarkers.Length; i++)
         {
             if (_boneMarkers[i] is not { } gm) continue;
-            float k = (_selection.GizmoBone(_model) == i) ? 1.6f : 1f;
+            float k = IsSelected(i) ? 1.6f : 1f;
             var t = Eff[i].Translation;
             gm.Transform = new MatrixTransform3D(new Matrix3D(s * k, 0, 0, 0, 0, s * k, 0, 0, 0, 0, s * k, 0, t.X, t.Y, t.Z, 1));
         }
@@ -822,7 +841,7 @@ public sealed class SceneView : Grid
         var eff = Eff;
         for (int i = 0; i < _model.Bones.Count; i++)
         {
-            bool show = i == sel || _boneMarks.Any(b => b.Aim && b.Bone == i) || (_settings.ShowHardpointAxes && _settings.ShowBones && IsAimBone(_model.Bones[i].Name));
+            bool show = IsSelected(i) || _boneMarks.Any(b => b.Aim && b.Bone == i) || (_settings.ShowHardpointAxes && _settings.ShowBones && IsAimBone(_model.Bones[i].Name));
             if (!show || BoneHidden(i)) continue;
             var m = i == sel && _drag == Drag.Gizmo ? _dragPreviewWorld : eff[i];
             var o = m.Translation;
@@ -952,7 +971,7 @@ public sealed class SceneView : Grid
             var tb = new TextBlock
             {
                 Text = text,
-                Foreground = sel ? Brushes.Yellow : mark != null ? Brushes.LightGreen : new SolidColorBrush(Color.FromRgb(220, 225, 235)),
+                Foreground = IsSelected(i) ? Brushes.Yellow : mark != null ? Brushes.LightGreen : new SolidColorBrush(Color.FromRgb(220, 225, 235)),
                 FontSize = sel ? 13 : 11,
                 FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal,
                 Background = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)),
@@ -973,7 +992,8 @@ public sealed class SceneView : Grid
         Focus();
         _mouseDown = _mouseLast = e.GetPosition(this);
         _moved = false;
-        if (e.ChangedButton == MouseButton.Left && !Keyboard.IsKeyDown(Key.LeftAlt) && TryHitGizmo(_mouseDown, out var part))
+        if (e.ChangedButton == MouseButton.Left && BoxArmed) _drag = Drag.Box;
+        else if (e.ChangedButton == MouseButton.Left && !Keyboard.IsKeyDown(Key.LeftAlt) && TryHitGizmo(_mouseDown, out var part))
         {
             BeginGizmoDrag(part);
         }
@@ -983,6 +1003,8 @@ public sealed class SceneView : Grid
         }
         else if (e.ChangedButton == MouseButton.Middle || (e.ChangedButton == MouseButton.Left && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
             _drag = Drag.Pan;
+        else if (e.ChangedButton == MouseButton.Left && BoxSelected != null && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            _drag = Drag.Box;
         else if (e.ChangedButton is MouseButton.Left or MouseButton.Right)
             _drag = Drag.Orbit;
         CaptureMouse();
@@ -1008,6 +1030,9 @@ public sealed class SceneView : Grid
                 UpdateCamera();
                 break;
             }
+            case Drag.Box when _moved:
+                DrawBox(new Rect(_mouseDown, p));
+                break;
             case Drag.Gizmo:
                 ContinueGizmoDrag(p);
                 break;
@@ -1025,9 +1050,44 @@ public sealed class SceneView : Grid
         var was = _drag;
         _drag = Drag.None;
         ReleaseMouseCapture();
-        if (was == Drag.Gizmo) EndGizmoDrag();
+        if (was == Drag.Box) EndBox(p);
+        else if (was == Drag.Gizmo) EndGizmoDrag();
         else if (!_moved && e.ChangedButton == MouseButton.Left) Pick(p);
     }
+
+    // ---------------------------------------------------------------- selection box
+
+    readonly System.Windows.Shapes.Rectangle _box = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+        Stroke = Brushes.Gold, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 4, 3 }, Fill = new SolidColorBrush(Color.FromArgb(36, 255, 220, 40)),
+    };
+    bool _boxArmed;
+
+    /// <summary>The next left drag draws a selection box instead of turning the view.</summary>
+    public bool BoxArmed { get => _boxArmed; set { _boxArmed = value; Cursor = value ? Cursors.Cross : null; } }
+
+    void DrawBox(Rect r)
+    {
+        _box.Margin = new Thickness(r.X, r.Y, 0, 0);
+        _box.Width = r.Width;
+        _box.Height = r.Height;
+        _box.Visibility = Visibility.Visible;
+    }
+
+    void EndBox(Point p)
+    {
+        _box.Visibility = Visibility.Collapsed;
+        bool wasArmed = BoxArmed;
+        BoxArmed = false;
+        if (_moved) BoxSelected?.Invoke(BonesInside(new Rect(_mouseDown, p)), Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+        else Pick(p);
+        if (wasArmed) BoxDisarmed?.Invoke();
+    }
+
+    /// <summary>The bones whose markers are drawn inside a rectangle of the view.</summary>
+    internal List<int> BonesInside(Rect r) => Enumerable.Range(0, _boneMarkers.Length)
+        .Where(i => _boneMarkers[i] != null && !NotShownNow(i) && Project(Eff[i].Translation, out var p) && r.Contains(p)).ToList();
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
@@ -1055,24 +1115,31 @@ public sealed class SceneView : Grid
     internal void Pick(Point p)
     {
         if (_model == null) return;
+        bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (HitOverlay(p) is GeometryModel3D g && _boneHits.TryGetValue(g, out int bone))
         {
-            SelectionRequested?.Invoke(Selection.OfBone(bone));
+            PickBone(bone, ctrl);
             return;
         }
         var main = HitMain(p);
         if (main != null && _turretHits.TryGetValue(main, out int turretBone))
         {
-            SelectionRequested?.Invoke(Selection.OfBone(turretBone));
+            PickBone(turretBone, ctrl);
             return;
         }
+        if (ctrl && _selectedBones.Count > 0) return; // a Ctrl+click that misses a marker must not drop the group
         if (main is GeometryModel3D mg && _meshHits.TryGetValue(mg, out var mh))
         {
-            bool sub = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-            SelectionRequested?.Invoke(sub ? Selection.OfSubMesh(mh.mesh, mh.sub) : Selection.OfObject(mh.mesh));
+            SelectionRequested?.Invoke(ctrl ? Selection.OfSubMesh(mh.mesh, mh.sub) : Selection.OfObject(mh.mesh));
             return;
         }
         SelectionRequested?.Invoke(Selection.None);
+    }
+
+    void PickBone(int bone, bool toggle)
+    {
+        if (toggle && BoneToggled != null) BoneToggled(bone);
+        else SelectionRequested?.Invoke(Selection.OfBone(bone));
     }
 
     GeometryModel3D? HitOverlay(Point p) => Hit(_overlay, p, g => _boneHits.ContainsKey(g) || _gizmoHits.ContainsKey(g));

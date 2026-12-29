@@ -29,6 +29,7 @@ public partial class MainWindow
     {
         var m = Model;
         if (m == null) return;
+        if (ManySelected) { Status("Select a single bone to rename it."); return; }
         string? current = _sel.Kind switch
         {
             SelKind.Bone => m.Bones[_sel.Bone].Name,
@@ -82,6 +83,7 @@ public partial class MainWindow
         if (m == null) return;
         switch (_sel.Kind)
         {
+            case SelKind.Bone when ManySelected: DuplicateGroup(m); break;
             case SelKind.Bone:
             {
                 int b = _sel.Bone, copy = -1;
@@ -114,6 +116,7 @@ public partial class MainWindow
         if (m == null) return;
         switch (_sel.Kind)
         {
+            case SelKind.Bone when ManySelected: DeleteGroup(m); break;
             case SelKind.Bone:
             {
                 int b = _sel.Bone;
@@ -476,10 +479,11 @@ public partial class MainWindow
         var hp = Enumerable.Range(0, m.Bones.Count).Where(i => m.Bones[i].Name.StartsWith("HP_", StringComparison.OrdinalIgnoreCase) || Turrets.On(m, i) != null).ToList();
         if (hp.Count == 0 && MessageBox.Show(this, "This model has no HP_ bones. Open the exporter anyway (you can list all bones there)?", "Hardpoint XML", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
 
-        // preselect: the selected hardpoint bone (and HP_ bones below it), otherwise every HP_ bone
+        // preselect: the selected hardpoints, or a single bone and the HP_ bones below it, otherwise every HP_ bone
         var pre = new List<int>();
         int sel = _sel.Kind == SelKind.Bone ? _sel.Bone : -1;
-        if (sel >= 0)
+        if (ManySelected) pre = hp.Intersect(SelectedBones).ToList();
+        else if (sel >= 0)
             pre = hp.Where(i => i == sel || m.IsAncestor(sel, i)).ToList();
         if (pre.Count == 0) pre = hp.Where(i => !m.Bones[i].Name.Contains("EMITDAMAGE", StringComparison.OrdinalIgnoreCase)).ToList();
 

@@ -142,6 +142,7 @@ public partial class MainWindow
         }
         switch (_sel.Kind)
         {
+            case SelKind.Bone when ManySelected: GroupPanel(m, SelectedBones); break;
             case SelKind.Bone when _sel.Bone < m.Bones.Count: BonePanel(m, _sel.Bone); break;
             case SelKind.Mesh: MeshPanel(m, (Mesh)_sel.Object!); break;
             case SelKind.SubMesh: SubMeshPanel(m, (Mesh)_sel.Object!, _sel.SubMesh); break;

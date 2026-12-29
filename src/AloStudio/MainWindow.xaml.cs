@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     SelKey _key;
     bool _dragging, _treeSync;
     int _dragBone = -1;
-    Dictionary<int, Matrix4x4>? _dragChildWorlds;
+    BoneGroup? _dragGroup;
 
     AloModel? Model => _doc?.Model;
 
@@ -29,6 +29,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         ViewHost.Child = _view;
         _view.SelectionRequested += s => Select(s, fromTree: false);
+        _view.BoneToggled += b => ToggleBone(b, fromTree: false);
+        _view.BoxSelected += OnBoxSelected;
+        _view.BoxDisarmed += () => BoxSelectButton.IsChecked = false;
         _view.HoverText += t => HoverStatus.Text = t;
         _view.GizmoDragStarted += OnGizmoStart;
         _view.GizmoDragged += OnGizmoDrag;
@@ -94,9 +97,10 @@ public partial class MainWindow : Window
         _view.HiddenBoneIds.Clear();
         ConfigureTextures(texturesFor ?? doc.Path);
         _sel = Selection.None;
+        _selIds.Clear();
         _key = SelKey.Capture(_sel, doc.Model);
         _view.SetModel(doc.Model, _textures, _settings, frame: true);
-        _view.SetSelection(_sel);
+        ShowSelectionInView();
         RebuildTree();
         ShowProperties();
         UpdateTitle();
@@ -264,10 +268,11 @@ public partial class MainWindow : Window
         if (kind != ChangeKind.Properties || _player != null) InvalidateAnimationPreview();
         var before = _sel;
         _sel = _key.Resolve(_doc.Model, byReference: kind != ChangeKind.Everything);
+        KeepGroup(_doc.Model);
         _key = SelKey.Capture(_sel, _doc.Model);
         if (kind == ChangeKind.Everything) _view.SetModel(_doc.Model, _textures, _settings, frame: false);
         else _view.Rebuild(kind);
-        if (kind != ChangeKind.Transforms || !before.Equals(_sel)) _view.SetSelection(_sel);
+        if (kind != ChangeKind.Transforms || !before.Equals(_sel)) ShowSelectionInView();
         if (kind != ChangeKind.Transforms) RebuildTree();
         if (!_dragging) ShowProperties();
         _weapon?.RefreshState();
@@ -306,17 +311,6 @@ public partial class MainWindow : Window
     void Undo_Click(object s, RoutedEventArgs e) { if (_doc?.CanUndo == true) { Status("Undo " + _doc.UndoText); _doc.Undo(); } }
     void Redo_Click(object s, RoutedEventArgs e) { if (_doc?.CanRedo == true) { Status("Redo " + _doc.RedoText); _doc.Redo(); } }
 
-    // ================================================================ selection
-
-    void Select(Selection sel, bool fromTree)
-    {
-        _sel = sel;
-        if (Model != null) _key = SelKey.Capture(sel, Model);
-        _view.SetSelection(sel);
-        if (!fromTree) SelectInTree(sel);
-        ShowProperties();
-    }
-
     // ================================================================ gizmo
 
     void OnGizmoStart()
@@ -324,21 +318,19 @@ public partial class MainWindow : Window
         if (_doc == null) return;
         _dragBone = _sel.GizmoBone(_doc.Model);
         if (_dragBone < 0) return;
-        _doc.Checkpoint(_view.Mode != GizmoMode.Rotate ? $"Move {_doc.Model.Bones[_dragBone].Name}" : $"Rotate {_doc.Model.Bones[_dragBone].Name}");
+        var bones = ManySelected ? SelectedBones : new List<int> { _dragBone };
+        var what = bones.Count > 1 ? $"{bones.Count} bones" : _doc.Model.Bones[_dragBone].Name;
+        _doc.Checkpoint(_view.Mode != GizmoMode.Rotate ? $"Move {what}" : $"Rotate {what}");
         _dragging = true;
-        _dragChildWorlds = _settings.KeepChildrenInPlace
-            ? _doc.Model.Children(_dragBone).ToDictionary(c => c, c => _doc.Model.AbsoluteTransform(c))
-            : null;
+        _dragGroup = new BoneGroup(_doc.Model, bones, _dragBone, _settings.KeepChildrenInPlace);
         UpdateTitle();
     }
 
     void OnGizmoDrag(Matrix4x4 world)
     {
-        if (_doc == null || _dragBone < 0) return;
+        if (_doc == null || _dragGroup == null) return;
         var m = _doc.Model;
-        Editing.SetWorldTransform(m, _dragBone, world);
-        if (_dragChildWorlds != null)
-            foreach (var (c, w) in _dragChildWorlds) Editing.SetWorldTransform(m, c, w);
+        _dragGroup.MoveTo(m, world);
         _doc.MarkChanged(ChangeKind.Transforms);
         var t = world.Translation;
         Status($"{m.Bones[_dragBone].Name}: world position {Fmt.F(t.X)}, {Fmt.F(t.Y)}, {Fmt.F(t.Z)}   (hold Ctrl to snap)");
@@ -348,7 +340,7 @@ public partial class MainWindow : Window
     {
         _dragging = false;
         _dragBone = -1;
-        _dragChildWorlds = null;
+        _dragGroup = null;
         ShowProperties();
         UpdateTitle();
     }
@@ -358,7 +350,7 @@ public partial class MainWindow : Window
         if (ScaleMode == null) return; // fires during InitializeComponent
         _view.Mode = RotateMode.IsChecked == true ? GizmoMode.Rotate : ScaleMode.IsChecked == true ? GizmoMode.Scale : GizmoMode.Move;
         if (_view.Mode == GizmoMode.Scale && _sel.Object is not Mesh) Status("Select a mesh to scale it. Bones are scaled in the side panel.");
-        _view.SetSelection(_sel);
+        ShowSelectionInView();
     }
 
     void OnMeshScaled(Mesh mesh, Vector3 scale)
@@ -370,7 +362,7 @@ public partial class MainWindow : Window
     void LocalAxes_Click(object s, RoutedEventArgs e)
     {
         _settings.LocalAxes = LocalAxesBox.IsChecked == true;
-        _view.SetSelection(_sel);
+        ShowSelectionInView();
     }
 
     void KeepChildren_Click(object s, RoutedEventArgs e) => _settings.KeepChildrenInPlace = KeepChildrenBox.IsChecked == true;
@@ -393,6 +385,8 @@ public partial class MainWindow : Window
             case Key.Y when ctrl && !inText: Redo_Click(s, e); break;
             case Key.D when ctrl && !inText: Duplicate_Click(s, e); break;
             case Key.B when ctrl: AddBone_Click(s, e); break;
+            case Key.B when !inText: BoxSelectButton.IsChecked = BoxSelectButton.IsChecked != true; break;
+            case Key.A when ctrl && !inText: SelectHardpoints_Click(s, e); break;
             case Key.P when ctrl: AddProxy_Click(s, e); break;
             case Key.T when ctrl: Turrets_Click(s, e); break;
             case Key.I when ctrl: ImportObj_Click(s, e); break;
@@ -412,6 +406,7 @@ public partial class MainWindow : Window
             case Key.D1 or Key.NumPad1 when !inText: _view.ViewFrom("front"); break;
             case Key.D3 or Key.NumPad3 when !inText: _view.ViewFrom("right"); break;
             case Key.D7 or Key.NumPad7 when !inText: _view.ViewFrom("top"); break;
+            case Key.Escape when _view.BoxArmed: _view.BoxArmed = false; BoxSelectButton.IsChecked = false; break;
             case Key.Escape when !inText: Select(Selection.None, false); break;
             case Key.Space when !inText && Keyboard.FocusedElement is not Button: TogglePlay(); break;
             default: handled = false; break;
@@ -576,14 +571,15 @@ public partial class MainWindow : Window
 
     void HideAllBones_Click(object s, RoutedEventArgs e) => SetAllBonesVisible(b => b.Parent < 0);
 
-    void SelectInTree(Selection sel)
+    void SelectInTree(Selection sel, bool scroll = true)
     {
+        MarkGroupInTree();
         if (Model == null) return;
         if (!_treeItems.TryGetValue(KeyOf(sel, Model), out var item)) return;
         _treeSync = true;
         for (var p = item.Parent as TreeViewItem; p != null; p = p.Parent as TreeViewItem) p.IsExpanded = true;
         item.IsSelected = true;
-        item.BringIntoView();
+        if (scroll) item.BringIntoView();
         _treeSync = false;
     }
 
@@ -611,7 +607,7 @@ public partial class MainWindow : Window
         _settings.ShowHardpointAxes = ShowAxesMenu.IsChecked;
         _settings.OnlyHardpointMarkers = OnlyHpMenu.IsChecked;
         _view.InvalidateMaterials();
-        _view.SetSelection(_sel);
+        ShowSelectionInView();
     }
 
     void TeamColor_Click(object s, RoutedEventArgs e)
@@ -661,12 +657,16 @@ public partial class MainWindow : Window
     void Help_Click(object s, RoutedEventArgs e) => MessageBox.Show(this,
         "Viewport\n" +
         "  Left drag: orbit     Shift+Left / Middle drag: pan     Wheel: zoom\n" +
-        "  Click: select bone or mesh     Ctrl+Click: select a sub-mesh\n" +
+        "  Click: select bone or mesh     Ctrl+Click: add or remove a bone; on a mesh, select a sub-mesh\n" +
+        "  Ctrl+Left drag, or B and then drag: select bones with a box (Ctrl adds to the selection)\n" +
         "  Drag the gizmo arrows to move the selected bone, or the rings to rotate it (Ctrl snaps to 1 unit / 15°)\n" +
         "  Move: drag the white center box to move freely in the view plane\n" +
         "  Rotate: the outer ring turns around the view direction; drag inside the gizmo to turn freely\n" +
         "  Scale: changes the selected mesh itself, not its bone; the center box scales all axes (Ctrl: steps of 0.1)\n" +
         "  Axis cross (top right): click X, Y or Z to look along that axis, click again for the other side, drag to orbit\n\n" +
+        "Several bones\n" +
+        "  In the list: Shift+Click selects a range, Ctrl+Click adds or removes one     Ctrl+A: all hardpoints\n" +
+        "  Move, rotate, duplicate, delete and hardpoint XML export then work on all of them\n\n" +
         "Keys\n" +
         "  W / E / R: move / rotate / scale gizmo     F: frame selection     Home: frame all\n" +
         "  1 / 3 / 7: front / right / top view     N: bone names     Esc: clear selection\n" +

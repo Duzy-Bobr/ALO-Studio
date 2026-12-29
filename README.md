@@ -54,6 +54,12 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
 ### Editing bones and proxies
 - Move and rotate gizmo in the viewport (W / E). Ctrl snaps to 1 unit or 15°. The gizmo can use local or world axes,
   and an option keeps child bones in place while you move their parent.
+- Several hardpoints or bones can be selected at once. In the list, Shift+click selects a range of the visible rows and
+  Ctrl+click adds or removes one. In the 3D view, Ctrl+click a marker, Ctrl+drag a box, or press B and drag a box. Edit >
+  Select All Hardpoints (Ctrl+A) takes every visible `HP_` bone except the `EMITDAMAGE` ones. The box takes every marker
+  in it; View > Bone Markers: Hardpoints Only or "Keep only hardpoints" in the side panel narrows it down.
+- The gizmo sits on the bone selected last and moves or rotates the whole group around it. Duplicate, delete and Export
+  Hardpoint XML use the whole group too, and each is one undo step.
 - The side panel takes exact position, rotation and scale, local or world.
 - Bones can be added, duplicated (with children, meshes, proxies and turrets), renamed, reparented (keeping their world
   position) and deleted. A deleted bone hands its children and meshes to its parent without moving them.
