@@ -193,7 +193,7 @@ public static class TextureDecoder
 
 /// <summary>
 /// Finds textures the way the game does. The search goes through layers in priority order: the model's own folder,
-/// then each Data folder (the model's mod, its parent mods, the game). Inside a layer, loose files in Art\Textures
+/// then each Data folder (the model's mod, its parent mods, the game and any plain texture folders the user added). Inside a layer, loose files in Art\Textures
 /// come first, then the layer's MEG archives (later entries of megafiles.xml win).
 /// Texture names in ALOs usually say .tga while the files on disk are .dds, so both are tried.
 /// </summary>
@@ -253,6 +253,11 @@ public sealed class TextureResolver
         var layer = new Layer { Label = label ?? ModLayout.DisplayName(data), DataFolder = data };
         var tex = Path.Combine(data, "Art", "Textures");
         if (Directory.Exists(tex)) layer.Folders.Add(tex);
+        if (ModLayout.ModRootOf(data) == null) // a plain folder: textures lie in it or in its Textures folder
+        {
+            layer.Folders.Add(data);
+            if (Directory.Exists(Path.Combine(data, "Textures"))) layer.Folders.Add(Path.Combine(data, "Textures"));
+        }
         foreach (var meg in MegsIn(data))
             try { layer.Megs.Add(new MegArchive(meg)); } catch { }
         return layer;
@@ -322,7 +327,7 @@ public sealed class TextureResolver
                 {
                     var p = Path.Combine(folder, c);
                     if (File.Exists(p) && TextureDecoder.Decode(File.ReadAllBytes(p), c) is { } img)
-                        return (img, layer.DataFolder == null ? layer.Label : $"{layer.Label}: Art\\Textures");
+                        return (img, ModLayout.ModRootOf(layer.DataFolder) == null ? layer.Label : $"{layer.Label}: Art\\Textures");
                 }
             foreach (var meg in layer.Megs)
                 foreach (var c in candidates)

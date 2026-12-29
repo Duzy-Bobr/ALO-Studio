@@ -18,6 +18,9 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
 - Submods that use textures from the mod they build on: Tools > Parent Mods takes Steam Workshop IDs or mod folders,
   and parents listed in a mod's `modinfo.json` are used automatically. The same dialog can search all installed mods
   for the missing textures and add the mods that have them.
+- Tools > Game & Texture Folders takes game or mod folders, their `Data` folders, and any other folder with textures in it.
+- The axis cross at the top right shows how the view is turned. Click an axis to look exactly along it, click it again for
+  the opposite side, or drag the cross to orbit.
 - Models can be opened straight from the game's MEG archives (File > Open from MEG).
 - The skeleton is drawn on top of the geometry. Hardpoints (`HP_`) are magenta, bones with proxies orange,
   and bones carrying meshes green. Bone name labels can be switched on with N.
@@ -57,8 +60,16 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
 - Proxies can be added, edited and deleted (name, bone, hidden, alt-decrease-stay-hidden).
 
 ### Editing and creating meshes
-- OBJ import as a new mesh: Y-up/Z-up conversion, scale, one sub-mesh per OBJ material, `map_Kd` becomes BaseTexture,
-  tangents are generated, and sub-meshes split automatically at 65,536 vertices.
+- OBJ import: Y-up/Z-up conversion, scale, one sub-mesh per OBJ material, generated tangents, and sub-meshes split
+  automatically at 65,536 vertices. The objects of a file (or its groups, if it has only one object) can become separate
+  meshes, each on its own bone with the pivot at its center, so they can be moved, rotated and scaled on their own.
+- Each OBJ material can get its own shader. `map_Kd` becomes BaseTexture and `map_Bump` NormalTexture. Materials of the Blender
+  Alamo plugin reach the OBJ without any textures; those are found through the material name (`TEXTURE Material`), and normal
+  maps through the usual names (`NAME_BUMP`, `NAME_BC`, `NAME_B`) in the mod and the game. Switching to a bump shader later
+  fills an empty NormalTexture the same way.
+- Glowing parts belong in a separate object with `MeshAdditive.fx` and their own texture, as in existing mods. One OBJ can
+  hold both the hull and its lights.
+- Scale gizmo (R) for the selected mesh. It scales the vertices, not the bone, so child bones and hardpoints stay put.
 - Box, plane, cylinder and sphere meshes.
 - Meshes can be copied from another ALO. Rigid meshes keep their position; skinned meshes are remapped to bones
   with the same names.
@@ -66,7 +77,7 @@ Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a
   without moving, and set the hidden and collidable flags.
 - Shaders come from the stock Alamo list with real default parameters. Switching shaders keeps matching parameters and
   textures and updates the vertex format. Every material parameter is editable.
-- One mesh or the whole model can be exported to OBJ.
+- One mesh or the whole model can be exported to OBJ, with base textures and normal maps in the MTL file.
 
 ### Hardpoints
 - Every hardpoint, fire point and muzzle bone (`HP_*`, `FP*`, `Muzzle*`) shows its aim as an orange arrow along local +X,

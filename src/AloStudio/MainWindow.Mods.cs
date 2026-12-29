@@ -48,7 +48,7 @@ public partial class MainWindow
                 ? $"Mod: {ModLayout.DisplayName(modData)}\n{key}"
                 : $"Loose model folder (not inside a mod's Data folder):\n{key}"),
             new FormDialog.Note("Submods often use textures from the mod they build on. List those mods here, one per line: " +
-                                "a Steam Workshop ID (e.g. 1125571106), a mod folder, or Mods\\Name. Parents of parents are followed too."),
+                                "a Steam Workshop ID (e.g. 1125571106), a mod folder, a folder with textures, or Mods\\Name. Parents of parents are followed too."),
         };
         if (fromModInfo.Count > 0)
             fields.Add(new FormDialog.Note("Already listed in the mod's modinfo.json: " + string.Join(", ", fromModInfo)));

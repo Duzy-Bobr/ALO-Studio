@@ -10,7 +10,7 @@ using NVec3 = System.Numerics.Vector3;
 
 namespace AloStudio;
 
-public enum GizmoMode { Move, Rotate }
+public enum GizmoMode { Move, Rotate, Scale }
 
 /// <summary>How a mesh is tinted to show what an edit does with it.</summary>
 public enum MeshMark { Added, Removed, Focus, Dimmed }
@@ -101,6 +101,9 @@ public sealed class SceneView : Grid
     public event Action<Matrix4x4>? GizmoDragged;
     public event Action? GizmoDragEnded;
     public event Action<string>? HoverText;
+    /// <summary>The user scaled a mesh with the gizmo; factors are along the mesh's own axes.</summary>
+    public event Action<Mesh, NVec3>? MeshScaled;
+    public event Action<NVec3>? ScalePreview;
 
     public SceneView()
     {
@@ -134,6 +137,9 @@ public sealed class SceneView : Grid
         Children.Add(_main);
         Children.Add(_overlay);
         Children.Add(_labels);
+        Children.Add(_cross);
+        _cross.Turned += Orbit;
+        _cross.AxisClicked += LookFrom;
         UpdateCamera();
         SizeChanged += (_, _) => UpdateLabels();
     }
@@ -158,7 +164,9 @@ public sealed class SceneView : Grid
     GhostMeshes? _ghost;
 
     /// <summary>Views that only show something have no gizmo.</summary>
-    public bool ShowGizmo { get; init; } = true;
+    public bool ShowGizmo { get => _showGizmo; init { _showGizmo = value; _cross.Visibility = value ? Visibility.Visible : Visibility.Collapsed; } }
+    readonly bool _showGizmo = true;
+    readonly AxisCross _cross = new();
 
     /// <summary>Tints meshes, names bones and shows meshes that are not in the model yet. Marked meshes are drawn even if their kind is hidden.</summary>
     public void SetMarks(Dictionary<Mesh, MeshMark>? marks, IReadOnlyList<BoneMark>? bones = null, GhostMeshes? ghost = null)
@@ -317,23 +325,50 @@ public sealed class SceneView : Grid
             "back" => (MathF.PI / 2, 0.0f),
             "left" => (MathF.PI, 0.0f),
             "right" => (0.0f, 0.0f),
-            "top" => (-MathF.PI / 2, 1.5533f),
+            "top" => (-MathF.PI / 2, MathF.PI / 2),
+            "bottom" => (-MathF.PI / 2, -MathF.PI / 2),
             _ => (-2.2f, 0.45f),
         };
         UpdateCamera();
     }
 
+    /// <summary>Looks at the model from the +X, -X, +Y, ... side; from the opposite side when it is already seen from there.</summary>
+    void LookFrom(int axis, bool negative)
+    {
+        var dir = (axis == 0 ? NVec3.UnitX : axis == 1 ? NVec3.UnitY : NVec3.UnitZ) * (negative ? -1 : 1);
+        if (NVec3.Dot(dir, CameraAxes().back) > 0.9999f) negative = !negative;
+        ViewFrom(axis switch { 0 => negative ? "left" : "right", 1 => negative ? "front" : "back", _ => negative ? "bottom" : "top" });
+    }
+
+    void Orbit(Vector d)
+    {
+        _yaw -= (float)d.X * 0.01f;
+        _pitch = Math.Clamp(_pitch + (float)d.Y * 0.01f, -MathF.PI / 2, MathF.PI / 2);
+        UpdateCamera();
+    }
+
     // ================================================================ camera
 
-    NVec3 CameraPos => _target + _dist * new NVec3(MathF.Cos(_pitch) * MathF.Cos(_yaw), MathF.Cos(_pitch) * MathF.Sin(_yaw), MathF.Sin(_pitch));
+    /// <summary>Right, up and backward direction of the camera. Also exact when looking straight down or up.</summary>
+    (NVec3 right, NVec3 up, NVec3 back) CameraAxes()
+    {
+        var right = new NVec3(-MathF.Sin(_yaw), MathF.Cos(_yaw), 0);
+        var back = new NVec3(MathF.Cos(_pitch) * MathF.Cos(_yaw), MathF.Cos(_pitch) * MathF.Sin(_yaw), MathF.Sin(_pitch));
+        return (right, NVec3.Cross(back, right), back);
+    }
+
+    NVec3 CameraPos => _target + _dist * CameraAxes().back;
 
     void UpdateCamera()
     {
         var pos = CameraPos;
+        var (right, up, back) = CameraAxes();
+        _cross.Show(right, up, back);
         foreach (var cam in new[] { _cam, _cam2 })
         {
             cam.Position = P(pos);
-            cam.LookDirection = V(_target - pos);
+            cam.LookDirection = V(back * -_dist);
+            cam.UpDirection = V(up);
             cam.NearPlaneDistance = Math.Max(0.001, _dist * 0.002);
             cam.FarPlaneDistance = _dist * 50 + _modelRadius * 20;
         }
@@ -351,10 +386,7 @@ public sealed class SceneView : Grid
         double w = _main.ActualWidth, h = _main.ActualHeight;
         if (w < 1 || h < 1) return false;
         var pos = CameraPos;
-        var zAxis = NVec3.Normalize(pos - _target);
-        var xAxis = NVec3.Normalize(NVec3.Cross(NVec3.UnitZ, zAxis));
-        if (float.IsNaN(xAxis.X)) xAxis = NVec3.UnitX;
-        var yAxis = NVec3.Cross(zAxis, xAxis);
+        var (xAxis, yAxis, zAxis) = CameraAxes();
         var d = world - pos;
         float xv = NVec3.Dot(d, xAxis), yv = NVec3.Dot(d, yAxis), zv = NVec3.Dot(d, zAxis);
         if (zv > -1e-4f) return false;
@@ -471,7 +503,7 @@ public sealed class SceneView : Grid
 
     void DrawProxies()
     {
-        if (_model != null && _abs.Length == _model.Bones.Count) _proxies.Draw(Eff, NotShownNow, CameraPos, _target);
+        if (_model != null && _abs.Length == _model.Bones.Count) _proxies.Draw(Eff, NotShownNow, CameraPos, _target, CameraAxes().right);
     }
 
     /// <summary>For automated checks: how much is playing and what one frame costs.</summary>
@@ -832,7 +864,7 @@ public sealed class SceneView : Grid
         _gizmoHits.Clear();
         if (_model == null) { _gizmoVisual.Content = null; return; }
         int bone = _selection.GizmoBone(_model);
-        if (!ShowGizmo || bone < 0 || bone >= _abs.Length || _pose != null) { _gizmoVisual.Content = null; return; }
+        if (!ShowGizmo || bone < 0 || bone >= _abs.Length || _pose != null || (Mode == GizmoMode.Scale && ScalableMesh == null)) { _gizmoVisual.Content = null; return; }
 
         var world = _drag == Drag.Gizmo ? _dragPreviewWorld : _abs[bone];
         var o = world.Translation;
@@ -853,6 +885,12 @@ public sealed class SceneView : Grid
                 b.Cone(o + axes[a] * size * 0.8f, o + axes[a] * size, size * 0.07f, 12);
                 // fat invisible-ish pick volume is the shaft itself; widen it a bit
                 b.Cylinder(o + axes[a] * size * 0.15f, o + axes[a] * size * 0.8f, size * 0.05f, 6);
+            }
+            else if (Mode == GizmoMode.Scale)
+            {
+                float reach = size * 0.9f * (_drag == Drag.Gizmo ? Math.Clamp(Component(_dragScale, a), 0.1f, 3f) : 1);
+                b.Cylinder(o, o + axes[a] * reach, size * 0.03f, 8);
+                b.Box(o + axes[a] * reach, size * 0.06f);
             }
             else b.Torus(o, axes[a], size * 0.85f, size * 0.03f, 48, 6);
             var gm = new GeometryModel3D(b.Build(), mat) { BackMaterial = mat };
@@ -875,7 +913,7 @@ public sealed class SceneView : Grid
             var dm = new DiffuseMaterial(new SolidColorBrush(Color.FromArgb((byte)(_drag == Drag.Gizmo && _gizmoPart.axis == 4 ? 60 : 22), 255, 255, 255)));
             root.Children.Add(new GeometryModel3D(disc.Build(), dm) { BackMaterial = dm });
         }
-        if (Mode == GizmoMode.Move)
+        if (Mode != GizmoMode.Rotate)
         {
             var c = new MeshBuilder();
             c.Box(o, size * 0.07f);
@@ -889,7 +927,7 @@ public sealed class SceneView : Grid
 
     NVec3[] GizmoAxes(Matrix4x4 world)
     {
-        if (!_settings.LocalAxes) return new[] { NVec3.UnitX, NVec3.UnitY, NVec3.UnitZ };
+        if (!_settings.LocalAxes && Mode != GizmoMode.Scale) return new[] { NVec3.UnitX, NVec3.UnitY, NVec3.UnitZ };
         NVec3 N(NVec3 v) => v.LengthSquared() > 1e-12f ? NVec3.Normalize(v) : v;
         return new[] { N(new NVec3(world.M11, world.M12, world.M13)), N(new NVec3(world.M21, world.M22, world.M23)), N(new NVec3(world.M31, world.M32, world.M33)) };
     }
@@ -960,16 +998,11 @@ public sealed class SceneView : Grid
         switch (_drag)
         {
             case Drag.Orbit when _moved:
-                _yaw -= (float)d.X * 0.01f;
-                _pitch = Math.Clamp(_pitch + (float)d.Y * 0.01f, -1.55f, 1.55f);
-                UpdateCamera();
+                Orbit(d);
                 break;
             case Drag.Pan when _moved:
             {
-                var pos = CameraPos;
-                var z = NVec3.Normalize(pos - _target);
-                var x = NVec3.Normalize(NVec3.Cross(NVec3.UnitZ, z));
-                var y = NVec3.Cross(z, x);
+                var (x, y, _) = CameraAxes();
                 float k = (float)WorldPerPixel(_target);
                 _target += (-x * (float)d.X + y * (float)d.Y) * k;
                 UpdateCamera();
@@ -992,11 +1025,7 @@ public sealed class SceneView : Grid
         var was = _drag;
         _drag = Drag.None;
         ReleaseMouseCapture();
-        if (was == Drag.Gizmo)
-        {
-            GizmoDragEnded?.Invoke();
-            RebuildGizmo();
-        }
+        if (was == Drag.Gizmo) EndGizmoDrag();
         else if (!_moved && e.ChangedButton == MouseButton.Left) Pick(p);
     }
 
@@ -1151,6 +1180,46 @@ public sealed class SceneView : Grid
 
     // ================================================================ gizmo dragging
 
+    NVec3 _dragScale = NVec3.One;
+    bool _scaling; // set for the whole drag, the mode can change by key meanwhile
+
+    /// <summary>The selected mesh when its vertices can be scaled; skinned meshes would no longer fit their bones.</summary>
+    Mesh? ScalableMesh => _selection.Object is Mesh m && !m.SubMeshes.Any(s => s.IsSkinned) ? m : null;
+
+    static float Component(NVec3 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : v.Z;
+
+    void ContinueScaleDrag(Point p, bool snap)
+    {
+        if (ScalableMesh is not { } mesh) return;
+        var md = p - _mouseDown;
+        double along;
+        if (_gizmoPart.axis == 3) along = (md.X - md.Y) / 115;
+        else
+        {
+            float size = (float)(WorldPerPixel(_dragOrigin) * 115 * 0.9);
+            if (!Project(_dragOrigin, out var s0) || !Project(_dragOrigin + _dragAxis * size, out var s1)) return;
+            var dir = s1 - s0;
+            if (dir.Length < 1) return;
+            along = (md.X * dir.X + md.Y * dir.Y) / dir.LengthSquared;
+        }
+        float f = (float)Math.Clamp(1 + along, 0.01, 100);
+        if (snap) f = Math.Max(0.1f, MathF.Round(f * 10) / 10);
+        _dragScale = _gizmoPart.axis switch { 0 => new NVec3(f, 1, 1), 1 => new NVec3(1, f, 1), 2 => new NVec3(1, 1, f), _ => new NVec3(f) };
+        if (_objectGroups.TryGetValue(mesh, out var group)) group.Transform = new MatrixTransform3D(ToMedia(Matrix4x4.CreateScale(_dragScale) * ObjectMatrix(mesh)));
+        RebuildGizmo();
+        ScalePreview?.Invoke(_dragScale);
+    }
+
+    void EndGizmoDrag()
+    {
+        if (!_scaling) { GizmoDragEnded?.Invoke(); RebuildGizmo(); return; }
+        var scale = _dragScale;
+        _dragScale = NVec3.One;
+        PlaceGroups();
+        if (scale != NVec3.One && ScalableMesh is { } mesh) MeshScaled?.Invoke(mesh, scale);
+        RebuildGizmo();
+    }
+
     Matrix4x4 _dragPreviewWorld;
 
     void BeginGizmoDrag((bool rotate, int axis) part)
@@ -1164,13 +1233,16 @@ public sealed class SceneView : Grid
         _dragAxis = part.axis < 3 ? GizmoAxes(_dragStartWorld)[part.axis]
                   : part.rotate && part.axis == 3 ? NVec3.Normalize(CameraPos - _dragOrigin)
                   : NVec3.Zero;
-        GizmoDragStarted?.Invoke();
+        _dragScale = NVec3.One;
+        _scaling = Mode == GizmoMode.Scale;
+        if (!_scaling) GizmoDragStarted?.Invoke(); // scaling changes the model only when it ends
     }
 
     void ContinueGizmoDrag(Point p)
     {
         if (_model == null) return;
         bool snap = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        if (_scaling) { ContinueScaleDrag(p, snap); return; }
         Matrix4x4 world = _dragStartWorld;
         if (!_gizmoPart.rotate)
         {
@@ -1178,10 +1250,7 @@ public sealed class SceneView : Grid
             if (_gizmoPart.axis == 3)
             {
                 // free move in the view plane
-                var pos = CameraPos;
-                var z = NVec3.Normalize(pos - _target);
-                var x = NVec3.Normalize(NVec3.Cross(NVec3.UnitZ, z));
-                var y = NVec3.Cross(z, x);
+                var (x, y, _) = CameraAxes();
                 var md = p - _mouseDown;
                 float k = (float)WorldPerPixel(_dragOrigin);
                 delta = (x * (float)md.X - y * (float)md.Y) * k;
@@ -1203,9 +1272,7 @@ public sealed class SceneView : Grid
         else if (_gizmoPart.axis == 4)
         {
             // trackball: horizontal drag turns around the view's up axis, vertical drag around its right axis
-            var z = NVec3.Normalize(CameraPos - _target);
-            var x = NVec3.Normalize(NVec3.Cross(NVec3.UnitZ, z));
-            var y = NVec3.Cross(z, x);
+            var (x, y, _) = CameraAxes();
             var md = p - _mouseDown;
             var axis = y * (float)md.X + x * (float)md.Y;
             float ang = axis.Length() * 0.01f;
@@ -1239,9 +1306,11 @@ public sealed class SceneView : Grid
         BeginGizmoDrag((Mode == GizmoMode.Rotate, axis));
         ContinueGizmoDrag(new Point(start.X + dx, start.Y + dy));
         _drag = Drag.None;
-        GizmoDragEnded?.Invoke();
-        RebuildGizmo();
+        EndGizmoDrag();
     }
+
+    /// <summary>For automated checks: clicks an axis of the cross, e.g. "x" or "-z".</summary>
+    public void ClickAxis(string axis) => LookFrom("xyz".IndexOf(axis[^1]), axis[0] == '-');
 
     static IEnumerable<NVec3> Corners(NVec3 a, NVec3 b)
     {

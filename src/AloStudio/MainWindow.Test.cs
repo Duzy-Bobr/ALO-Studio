@@ -33,6 +33,27 @@ public partial class MainWindow
                 case "names": ShowNamesMenu.IsChecked = true; ViewToggle_Click(this, new RoutedEventArgs()); break;
                 case "hidden": ShowHiddenMenu.IsChecked = true; ViewToggle_Click(this, new RoutedEventArgs()); break;
                 case "rotate": RotateMode.IsChecked = true; break;
+                case "scalemode": ScaleMode.IsChecked = true; break;
+                case "shader": { var sm = ((Mesh)_sel.Object!).SubMeshes[Math.Max(0, _sel.SubMesh)]; Edit("Shader", ChangeKind.Properties, _ => SwitchShader(sm, a[1])); break; }
+                case "axis": _view.ClickAxis(a[1]); break;
+                case "importform": // importform FILE.obj OUT.png [ok]: opens the import dialog, saves a picture of it and closes it
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
+                    {
+                        var w = OwnedWindows.OfType<FormDialog>().First();
+                        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        bmp.Render(w);
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                        using (var fs = System.IO.File.Create(a[2])) enc.Save(fs);
+                        w.Finish(a.Length > 3);
+                    });
+                    ImportObj(a[1].Replace("%20", " "));
+                    System.IO.File.AppendAllText(App.SnapLog!, StatusText.Text + Environment.NewLine);
+                    break;
+                case "folders": // in memory only, the settings file is not touched
+                    _settings.GameDataFolders = Settings.ResolveFolders(a.Skip(1).Select(x => x.Replace("%20", " ")));
+                    ReconfigureTextures();
+                    break;
                 case "frame": UpdateLayout(); _view.FrameSelection(); break;
                 case "frameall": UpdateLayout(); _view.FrameAll(); break;
                 case "view": _view.ViewFrom(a[1]); break;

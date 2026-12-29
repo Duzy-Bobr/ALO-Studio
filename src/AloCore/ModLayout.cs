@@ -20,14 +20,29 @@ public static class ModLayout
         return null;
     }
 
-    /// <summary>The mod folder (parent of Data) used as the key for the user's parent list.</summary>
-    public static string? ModRootOf(string? dataFolder) => dataFolder == null ? null : Directory.GetParent(dataFolder)?.FullName;
+    static bool IsDataFolder(string folder) => Path.GetFileName(folder.TrimEnd('\\', '/')).Equals("Data", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The mod folder (parent of Data) used as the key for the user's parent list, or null for a plain texture folder.</summary>
+    public static string? ModRootOf(string? dataFolder) => dataFolder == null || !IsDataFolder(dataFolder) ? null : Directory.GetParent(dataFolder)?.FullName;
+
+    /// <summary>
+    /// The folders to search for a line the user typed: the Data folder of a mod or game, both Data folders of a whole
+    /// Empire at War install, or the folder itself when it just holds textures. Empty when the folder does not exist.
+    /// </summary>
+    public static List<string> ExpandFolder(string line)
+    {
+        var folder = line.Trim().Trim('"').Trim();
+        if (folder.Length == 0 || !Path.IsPathRooted(folder) || !Directory.Exists(folder)) return new();
+        if (DataIn(folder) is { } data) return new() { data };
+        var games = new[] { "corruption", "GameData" }.Select(g => Path.Combine(folder, g)).Where(Directory.Exists).Select(DataIn).OfType<string>().ToList();
+        return games.Count > 0 ? games : new() { folder };
+    }
 
     public static string DisplayName(string dataFolder)
     {
         var root = ModRootOf(dataFolder) ?? dataFolder;
         var name = ReadModInfoName(root);
-        var folder = Path.GetFileName(root);
+        var folder = Path.GetFileName(root.TrimEnd('\\', '/'));
         if (name != null) return name == folder ? name : $"{name} ({folder})";
         // base game: ...\corruption\Data or ...\GameData\Data
         if (folder.Equals("corruption", StringComparison.OrdinalIgnoreCase)) return "Forces of Corruption";
@@ -61,7 +76,7 @@ public static class ModLayout
         return result;
     }
 
-    /// <summary>Turns a parent reference into a Data folder, or null when it cannot be found.</summary>
+    /// <summary>Turns a parent reference into a Data folder (or a plain texture folder), or null when it cannot be found.</summary>
     public static string? Resolve(string reference, IReadOnlyList<string> gameDataFolders)
     {
         reference = reference.Trim().Trim('"');
@@ -74,7 +89,7 @@ public static class ModLayout
             return null;
         }
 
-        if (Path.IsPathRooted(reference)) return DataIn(reference);
+        if (Path.IsPathRooted(reference)) return ExpandFolder(reference).FirstOrDefault();
 
         // relative: Mods\Name (game folder based) or just Name
         foreach (var g in gameDataFolders)
@@ -90,7 +105,7 @@ public static class ModLayout
     static string? DataIn(string folder)
     {
         if (!Directory.Exists(folder)) return null;
-        if (Path.GetFileName(folder.TrimEnd('\\', '/')).Equals("Data", StringComparison.OrdinalIgnoreCase)) return folder;
+        if (IsDataFolder(folder)) return folder;
         var data = Directory.EnumerateDirectories(folder).FirstOrDefault(d => Path.GetFileName(d).Equals("Data", StringComparison.OrdinalIgnoreCase));
         return data;
     }

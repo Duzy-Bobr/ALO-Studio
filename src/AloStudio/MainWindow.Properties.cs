@@ -453,7 +453,7 @@ public partial class MainWindow
 
         var shaders = ShaderLibrary.All.Select(x => x.Name).ToList();
         if (!shaders.Contains(s.Shader, StringComparer.OrdinalIgnoreCase)) shaders.Insert(0, s.Shader);
-        ComboRow("Shader", shaders, s.Shader, v => Edit($"Shader {v} on {mesh.Name}", ChangeKind.Properties, _ => ShaderLibrary.ApplyShader(s, v)), editable: true);
+        ComboRow("Shader", shaders, s.Shader, v => Edit($"Shader {v} on {mesh.Name}", ChangeKind.Properties, _ => SwitchShader(s, v)), editable: true);
         TextRow("Vertex format", s.VertexFormat, v => { Edit("Vertex format", ChangeKind.Properties, _ => s.VertexFormat = v.Trim()); return true; }, "Must match the shader, e.g. alD3dVertNU2 or alD3dVertNU2U3U3 for bump maps");
         var info = ShaderLibrary.Find(s.Shader);
         if (info?.IsSkinned == true && !s.IsSkinned)
@@ -496,6 +496,14 @@ public partial class MainWindow
                 ("Flip faces", () => Edit("Flip faces", ChangeKind.Geometry, _ => { for (int i = 0; i < s.Vertices.Length; i++) s.Vertices[i].Normal = -s.Vertices[i].Normal; Editing.FlipWinding(s); }), null),
                 ("Delete sub-mesh", () => Delete_Click(this, new RoutedEventArgs()), null),
                 ("Select mesh", () => Select(Selection.OfObject(mesh), false), null));
+    }
+
+    /// <summary>Switches the shader and fills an empty normal map with the one that belongs to the base texture.</summary>
+    void SwitchShader(SubMesh s, string shader)
+    {
+        ShaderLibrary.ApplyShader(s, shader);
+        if (s.GetParam("NormalTexture") is { Texture: "" } normal && s.GetParam("BaseTexture") is { Texture.Length: > 0 } b)
+            normal.Texture = ObjIO.NormalMapFor(b.Texture, t => _textures.SourceOf(t) != null) ?? "";
     }
 
     void LightPanel(AloModel m, Light l)

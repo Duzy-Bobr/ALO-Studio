@@ -300,26 +300,66 @@ public partial class MainWindow
     {
         var m = Model;
         if (m == null) { New_Click(this, new RoutedEventArgs()); m = Model; if (m == null) return; }
-        int parent = SelectedBoneOrRoot;
-        var r = FormDialog.Show(this, $"Import {Path.GetFileName(path)}",
-            new FormDialog.Text("name", "Mesh name", Editing.UniqueObjectName(m, Path.GetFileNameWithoutExtension(path).ToUpperInvariant())),
-            new FormDialog.Check("yup", "File is Y-up (Blender/Maya export)", _settings.ObjYUp),
-            new FormDialog.Number("scale", "Scale", 1),
-            new FormDialog.Choice("shader", "Shader", ShaderNames, "MeshGloss.fx"),
-            new FormDialog.Choice("parent", "Parent bone", BoneChoices(m), BoneLabel(m, parent)),
-            new FormDialog.Check("coll", "Collidable (builds a collision tree)", false),
-            new FormDialog.Note("Each OBJ material becomes a sub-mesh; its map_Kd texture name is used as BaseTexture. Tangents are generated for bump shaders."));
-        if (r == null) return;
-        _settings.ObjYUp = (bool)r["yup"]!;
         try
         {
-            var mesh = ObjIO.Import(path, new ObjIO.ImportOptions { YUpToZUp = _settings.ObjYUp, Scale = (float)r["scale"]!, Shader = (string)r["shader"]! });
-            mesh.Name = ((string)r["name"]!).Trim();
-            mesh.Collidable = (bool)r["coll"]!;
-            AddMeshToModel(mesh, ParseBoneLabel((string?)r["parent"]), Matrix4x4.Identity, $"Import {Path.GetFileName(path)}");
-            Status($"Imported {mesh.Name}: {mesh.VertexCount} vertices, {mesh.TriangleCount} triangles, {mesh.SubMeshes.Count} sub-mesh(es).");
+            var scene = ObjIO.Read(path);
+            int parent = SelectedBoneOrRoot;
+            const string same = "(shader above)";
+            bool several = scene.Parts.Count > 1, manyMaterials = scene.Materials.Count > 1;
+            var fields = new List<FormDialog.Field>
+            {
+                new FormDialog.Text("name", several ? "Mesh name (if joined)" : "Mesh name", Editing.UniqueObjectName(m, scene.Name.ToUpperInvariant())),
+                new FormDialog.Check("yup", "File is Y-up (Blender/Maya export)", _settings.ObjYUp),
+                new FormDialog.Number("scale", "Scale", 1),
+            };
+            if (several) fields.Add(new FormDialog.Check("split", $"Import the {scene.Parts.Count} objects as separate meshes", true));
+            fields.Add(new FormDialog.Check("center", "Put the pivot at the center of each mesh", several));
+            fields.Add(new FormDialog.Choice("parent", "Parent bone", BoneChoices(m), BoneLabel(m, parent)));
+            fields.Add(new FormDialog.Check("coll", "Collidable (builds a collision tree)", false));
+            fields.Add(new FormDialog.Choice("shader", "Shader", ShaderNames, (manyMaterials ? null : ObjIO.SuggestShader(scene, scene.Materials[0])) ?? "MeshGloss.fx"));
+            if (manyMaterials)
+                for (int i = 0; i < scene.Materials.Count; i++)
+                    fields.Add(new FormDialog.Choice($"mat{i}", "   " + scene.Materials[i].Name, ShaderNames.Prepend(same).ToArray(), ObjIO.SuggestShader(scene, scene.Materials[i]) ?? same));
+            fields.Add(new FormDialog.Note("Each material becomes a sub-mesh. Textures come from the MTL file; what it does not name is looked up in your mod and the game by the material name (base texture) and NAME_BUMP, NAME_BC or NAME_B (normal map)."));
+            fields.Add(new FormDialog.Note("Glowing parts are separate objects with MeshAdditive.fx and their own texture. The normal shaders have no slot for an emissive texture."));
+
+            var r = FormDialog.Show(this, $"Import {Path.GetFileName(path)}", fields.ToArray());
+            if (r == null) return;
+            _settings.ObjYUp = (bool)r["yup"]!;
+            var shaders = new Dictionary<string, string>();
+            if (manyMaterials)
+                for (int i = 0; i < scene.Materials.Count; i++)
+                    if ((string)r[$"mat{i}"]! is var shader && shader != same) shaders[scene.Materials[i].Name] = shader;
+            ImportScene(scene, Path.GetFileName(path),
+                new ObjIO.ImportOptions { YUpToZUp = _settings.ObjYUp, Scale = (float)r["scale"]!, Shader = (string)r["shader"]!, MaterialShaders = shaders },
+                several && (bool)r["split"]!, (bool)r["center"]!, (bool)r["coll"]!, ParseBoneLabel((string?)r["parent"]), ((string)r["name"]!).Trim());
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Import OBJ", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    void ImportScene(ObjIO.Scene scene, string file, ObjIO.ImportOptions opt, bool separate, bool center, bool collidable, int parent, string name)
+    {
+        opt.HasTexture = t => _textures.SourceOf(t) != null;
+        var meshes = ObjIO.Build(scene, opt, separate);
+        if (!separate) meshes[0].Name = name;
+        bool done = Edit($"Import {file}", ChangeKind.Structure, mm =>
+        {
+            foreach (var mesh in meshes)
+            {
+                mesh.Collidable = collidable;
+                var pivot = center ? (mesh.BoundsMin + mesh.BoundsMax) / 2 : Vector3.Zero;
+                if (center) Editing.TransformGeometry(mesh, Matrix4x4.CreateTranslation(-pivot));
+                Editing.AddMesh(mm, mesh, parent, Matrix4x4.CreateTranslation(pivot));
+            }
+        });
+        if (!done) return;
+        Select(Selection.OfObject(meshes[0]), false);
+        if (meshes.Count == 1) _view.FrameSelection(); else _view.FrameMeshes(meshes);
+
+        var subs = meshes.SelectMany(x => x.SubMeshes).ToList();
+        var open = new[] { "BaseTexture", "NormalTexture" }.Select(p => (p, n: subs.Count(x => x.GetParam(p) is { Texture: "" }))).Where(x => x.n > 0).ToList();
+        Status($"Imported {(meshes.Count == 1 ? meshes[0].Name : $"{meshes.Count} meshes")}: {meshes.Sum(x => x.VertexCount)} vertices, {meshes.Sum(x => x.TriangleCount)} triangles, {subs.Count} sub-mesh(es)."
+            + (open.Count > 0 ? $" Not found, set by hand in the sub-mesh panel: {string.Join(", ", open.Select(x => $"{x.p} ({x.n}x)"))}." : ""));
     }
 
     void ImportAlo_Click(object s, RoutedEventArgs e)

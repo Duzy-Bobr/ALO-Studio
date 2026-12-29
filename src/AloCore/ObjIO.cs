@@ -16,38 +16,76 @@ public static class ObjIO
         public float Scale = 1f;
         public bool FlipV = true;
         public string Shader = "MeshGloss.fx";
+        /// <summary>Shader per OBJ material; materials that are not listed get <see cref="Shader"/>.</summary>
+        public IReadOnlyDictionary<string, string>? MaterialShaders;
+        /// <summary>Tells whether the mod or the game has a texture. Used to find textures the MTL file does not name.</summary>
+        public Func<string, bool>? HasTexture;
     }
 
-    /// <summary>Reads an OBJ into a mesh with one sub-mesh per material (split further at 65536 vertices).</summary>
-    public static Mesh Import(string path, ImportOptions opt)
+    public sealed class Material
     {
-        var pos = new List<Vector3>(); var nrm = new List<Vector3>(); var uv = new List<Vector2>();
-        var groups = new List<(string material, List<(int v, int t, int n)[]> faces)>();
-        var current = (material: "default", faces: new List<(int, int, int)[]>());
-        groups.Add(current);
-        var mtlTextures = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+        public required string Name { get; init; }
+        public string? Base, Normal, Emissive;
+    }
+
+    /// <summary>A part of an OBJ file (an "o" object or a "g" group) with its faces per material.</summary>
+    public sealed class Part
+    {
+        public required string Name { get; init; }
+        internal List<(string material, List<(int v, int t, int n)[]> faces)> Faces { get; } = new();
+        public IEnumerable<string> Materials => Faces.Select(f => f.material);
+    }
+
+    /// <summary>A parsed OBJ file.</summary>
+    public sealed class Scene
+    {
+        internal readonly List<Vector3> Positions = new(), Normals = new();
+        internal readonly List<Vector2> Uvs = new();
+        internal string Folder = ".";
+        public string Name { get; internal set; } = "";
+        /// <summary>The objects of the file, or its groups when it does not have several objects.</summary>
+        public List<Part> Parts { get; internal set; } = new();
+        /// <summary>The materials that faces use, in file order.</summary>
+        public List<Material> Materials { get; internal set; } = new();
+    }
+
+    /// <summary>Reads an OBJ into one mesh with one sub-mesh per material (split further at 65536 vertices).</summary>
+    public static Mesh Import(string path, ImportOptions opt) => Build(Read(path), opt, separate: false)[0];
+
+    public static Scene Read(string path)
+    {
+        var scene = new Scene { Name = Path.GetFileNameWithoutExtension(path), Folder = Path.GetDirectoryName(Path.GetFullPath(path)) ?? "." };
+        var pos = scene.Positions; var nrm = scene.Normals; var uv = scene.Uvs;
+        var library = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+        var objects = new List<Part>(); var groups = new List<Part>();
+        string material = "default", objectName = "", groupName = "";
+        List<(int, int, int)[]>? toObject = null, toGroup = null; // null: look the lists up again at the next face
+
+        static List<(int, int, int)[]> FacesOf(List<Part> parts, string name, string material)
+        {
+            var part = parts.Find(p => p.Name == name);
+            if (part == null) parts.Add(part = new Part { Name = name });
+            int i = part.Faces.FindIndex(f => f.material == material);
+            if (i < 0) { i = part.Faces.Count; part.Faces.Add((material, new())); }
+            return part.Faces[i].faces;
+        }
 
         foreach (var raw in File.ReadLines(path))
         {
             var line = raw.Trim();
             if (line.Length == 0 || line[0] == '#') continue;
             var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            string rest = parts.Length > 1 ? string.Join(' ', parts.Skip(1)) : "";
             switch (parts[0])
             {
                 case "v": pos.Add(new(F(parts, 1), F(parts, 2), F(parts, 3))); break;
                 case "vn": nrm.Add(new(F(parts, 1), F(parts, 2), F(parts, 3))); break;
                 case "vt": uv.Add(new(F(parts, 1), parts.Length > 2 ? F(parts, 2) : 0)); break;
-                case "usemtl":
-                {
-                    var name = parts.Length > 1 ? string.Join(' ', parts.Skip(1)) : "default";
-                    var existing = groups.FindIndex(g => g.material == name);
-                    if (existing >= 0) current = groups[existing];
-                    else { current = (name, new()); groups.Add(current); }
-                    break;
-                }
+                case "o": objectName = rest; toObject = null; break;
+                case "g": groupName = rest; toGroup = null; break;
+                case "usemtl": material = rest.Length > 0 ? rest : "default"; toObject = toGroup = null; break;
                 case "mtllib":
-                    if (parts.Length > 1) ReadMtl(Path.Combine(dir, string.Join(' ', parts.Skip(1))), mtlTextures);
+                    if (rest.Length > 0) ReadMtl(Path.Combine(scene.Folder, rest), library);
                     break;
                 case "f":
                 {
@@ -60,18 +98,58 @@ public static class ObjIO
                         int n = idx.Length > 2 && idx[2].Length > 0 ? Idx(idx[2], nrm.Count) : -1;
                         corners[i - 1] = (v, t, n);
                     }
+                    toObject ??= FacesOf(objects, objectName, material);
+                    toGroup ??= FacesOf(groups, groupName, material);
                     for (int i = 1; i + 1 < corners.Length; i++)   // fan triangulation
-                        current.faces.Add(new[] { corners[0], corners[i], corners[i + 1] });
+                    {
+                        var tri = new[] { corners[0], corners[i], corners[i + 1] };
+                        toObject.Add(tri);
+                        toGroup.Add(tri);
+                    }
                     break;
                 }
             }
         }
 
+        foreach (var list in new[] { objects, groups })
+        {
+            foreach (var p in list) p.Faces.RemoveAll(f => f.faces.Count == 0);
+            list.RemoveAll(p => p.Faces.Count == 0);
+        }
+        scene.Parts = objects.Count > 1 || groups.Count < 2 ? objects : groups;
+        if (scene.Parts.Count == 0) throw new InvalidDataException("The OBJ file contains no faces.");
+        scene.Materials = scene.Parts.SelectMany(p => p.Materials).Distinct()
+            .Select(n => library.TryGetValue(n, out var m) ? new Material { Name = n, Base = m.Base, Normal = m.Normal, Emissive = m.Emissive } : new Material { Name = n }).ToList();
+        return scene;
+    }
+
+    /// <summary>
+    /// Builds one mesh per part, or a single mesh from the whole file. Each mesh has one sub-mesh per material
+    /// (split further at 65536 vertices).
+    /// </summary>
+    public static List<Mesh> Build(Scene scene, ImportOptions opt, bool separate)
+    {
+        var result = new List<Mesh>();
+        if (separate)
+            foreach (var part in scene.Parts)
+                result.Add(BuildMesh(scene, opt, part.Name.Length > 0 ? part.Name : scene.Name.ToUpperInvariant(), part.Faces));
+        else
+        {
+            var all = scene.Materials.Select(m => (m.Name, scene.Parts.SelectMany(p => p.Faces).Where(f => f.material == m.Name).SelectMany(f => f.faces).ToList())).ToList();
+            result.Add(BuildMesh(scene, opt, scene.Name.ToUpperInvariant(), all));
+        }
+        return result;
+    }
+
+    static Mesh BuildMesh(Scene scene, ImportOptions opt, string name, List<(string material, List<(int v, int t, int n)[]> faces)> groups)
+    {
+        var pos = scene.Positions; var nrm = scene.Normals; var uv = scene.Uvs;
         Vector3 Conv(Vector3 p) => opt.YUpToZUp ? new Vector3(p.X, -p.Z, p.Y) : p;
 
-        var mesh = new Mesh { Name = Path.GetFileNameWithoutExtension(path).ToUpperInvariant() };
-        foreach (var (material, faces) in groups.Where(g => g.faces.Count > 0))
+        var mesh = new Mesh { Name = name };
+        foreach (var (material, faces) in groups)
         {
+            var info = scene.Materials.First(m => m.Name == material);
             var verts = new List<Vertex>(); var idx = new List<int>();
             var map = new Dictionary<(int, int, int), int>();
             bool missingNormals = false;
@@ -79,9 +157,9 @@ public static class ObjIO
             void Flush()
             {
                 if (idx.Count == 0) return;
-                var sub = Editing.NewSubMesh(opt.Shader, verts, idx);
+                var sub = Editing.NewSubMesh(opt.MaterialShaders?.GetValueOrDefault(material) ?? opt.Shader, verts, idx);
                 if (missingNormals) ComputeFlatNormalsWhereMissing(sub);
-                if (mtlTextures.TryGetValue(material, out var tex) && sub.GetParam("BaseTexture") is { } bt) bt.Texture = tex;
+                SetTextures(sub, info, t => Exists(scene, opt, t));
                 mesh.SubMeshes.Add(sub);
                 verts = new(); idx = new(); map.Clear(); missingNormals = false;
             }
@@ -104,10 +182,65 @@ public static class ObjIO
             }
             Flush();
         }
-        if (mesh.SubMeshes.Count == 0) throw new InvalidDataException("The OBJ file contains no faces.");
         foreach (var s in mesh.SubMeshes) Editing.ComputeTangents(s);
         mesh.RecalculateBounds();
         return mesh;
+    }
+
+    // ================================================================ textures
+
+    static bool Exists(Scene scene, ImportOptions opt, string texture) =>
+        opt.HasTexture?.Invoke(texture) == true ||
+        new[] { ".dds", ".tga" }.Any(e => File.Exists(Path.Combine(scene.Folder, Path.ChangeExtension(texture, e))));
+
+    static void SetTextures(SubMesh sub, Material m, Func<string, bool> exists)
+    {
+        bool glow = sub.Shader.Contains("Additive", StringComparison.OrdinalIgnoreCase);
+        var texture = (glow ? m.Emissive : null) ?? m.Base ?? TextureFromName(m.Name, exists);
+        if (texture == null) return;
+        if (sub.GetParam("BaseTexture") is { } b) b.Texture = texture;
+        if (sub.GetParam("NormalTexture") is { } n && (m.Normal ?? NormalMapFor(texture, exists)) is { } normal) n.Texture = normal;
+    }
+
+    /// <summary>
+    /// The Blender Alamo plugin keeps its textures inside a node group, so Blender writes none of them to the MTL file.
+    /// It names materials "TEXTURE Material" though, which leads back to the base texture.
+    /// </summary>
+    static string? TextureFromName(string material, Func<string, bool> exists)
+    {
+        var name = System.Text.RegularExpressions.Regex.Replace(material, @"[ _]Material\d*(\.\d+)?$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        name = System.Text.RegularExpressions.Regex.Replace(name, @"\.(dds|tga|\d+)$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+        return exists(name + ".tga") ? name + ".tga" : null;
+    }
+
+    /// <summary>
+    /// Finds the normal map that belongs to a base texture by the names the shipped models use: NAME_BUMP, NAME_BC or NAME_B.
+    /// Damage and variant textures (NAME_D1, NAME_ALT2) mostly share the normal map of NAME.
+    /// </summary>
+    public static string? NormalMapFor(string baseTexture, Func<string, bool> exists)
+    {
+        var name = Path.GetFileNameWithoutExtension(baseTexture);
+        var plain = System.Text.RegularExpressions.Regex.Replace(name, @"_(D|ALT)\d$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var ext = Path.GetExtension(baseTexture);
+        foreach (var stem in new[] { name, plain }.Distinct())
+            foreach (var suffix in new[] { "_BUMP", "_BC", "_B", "_N", "_NORMAL" })
+                if (exists(stem + suffix + ext)) return stem + suffix + ext;
+        return null;
+    }
+
+    /// <summary>A shader that fits what the file says about a material, or null when nothing points to a special one.</summary>
+    public static string? SuggestShader(Scene scene, Material m)
+    {
+        if (m.Name.Equals("SHADOW", StringComparison.OrdinalIgnoreCase)) return "MeshShadowVolume.fx";
+        if (m.Name.Equals("COLLISION", StringComparison.OrdinalIgnoreCase)) return "MeshCollision.fx";
+        if (m.Emissive != null && m.Base == null) return "MeshAdditive.fx";
+        // glow meshes use the hull's texture name plus _L or _LIGHTS. Without the hull next to it, _L more likely means "left"
+        static string Stem(Material x) => System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(x.Base) ?? x.Name, @"[ _]Material\d*(\.\d+)?$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var name = Stem(m);
+        var hull = System.Text.RegularExpressions.Regex.Replace(name, "_(L|LIGHTS)$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return hull != name && scene.Materials.Any(x => Stem(x).Equals(hull, StringComparison.OrdinalIgnoreCase)) ? "MeshAdditive.fx"
+            : m.Normal != null ? "MeshBumpColorize.fx" : null;
     }
 
     static void ComputeFlatNormalsWhereMissing(SubMesh s)
@@ -123,17 +256,49 @@ public static class ObjIO
             if (s.Vertices[i].Normal == Vector3.Zero && acc[i] != Vector3.Zero) s.Vertices[i].Normal = Vector3.Normalize(acc[i]);
     }
 
-    static void ReadMtl(string path, Dictionary<string, string> textures)
+    static void ReadMtl(string path, Dictionary<string, Material> materials)
     {
         if (!File.Exists(path)) return;
-        string? mat = null;
+        Material? mat = null;
         foreach (var raw in File.ReadLines(path))
         {
-            var line = raw.Trim();
-            if (line.StartsWith("newmtl ")) mat = line[7..].Trim();
-            else if (mat != null && line.StartsWith("map_Kd ", StringComparison.OrdinalIgnoreCase))
-                textures[mat] = Path.GetFileName(line[7..].Trim().Split(' ').Last());
+            var parts = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            switch (parts[0].ToLowerInvariant())
+            {
+                case "newmtl":
+                    mat = new Material { Name = string.Join(' ', parts.Skip(1)) };
+                    materials[mat.Name] = mat;
+                    break;
+                case "map_kd" when mat != null: mat.Base = TextureName(parts); break;
+                case "map_ke" when mat != null: mat.Emissive = TextureName(parts); break;
+                case "map_bump" or "bump" or "norm" when mat != null: mat.Normal ??= TextureName(parts); break;
+            }
         }
+    }
+
+    /// <summary>The file name of a texture statement, without its options (-bm 1.0, -o 0 0 0, ...) and folder.</summary>
+    static string? TextureName(string[] parts)
+    {
+        int i = 1;
+        while (i < parts.Length && parts[i].Length > 1 && parts[i][0] == '-')
+        {
+            int most = parts[i].ToLowerInvariant() switch
+            {
+                "-o" or "-s" or "-t" => 3,
+                "-mm" => 2,
+                "-blendu" or "-blendv" or "-bm" or "-boost" or "-cc" or "-clamp" or "-imfchan" or "-texres" or "-type" => 1,
+                _ => 0,
+            };
+            if (most == 0) break; // a file name that starts with a dash
+            bool numbers = most > 1;
+            i++;
+            for (int k = 0; k < most && i < parts.Length - 1 && (!numbers || float.TryParse(parts[i], NumberStyles.Float, Inv, out _)); k++) i++;
+        }
+        var file = Path.GetFileName(string.Join(' ', parts.Skip(i)).Replace('/', '\\'));
+        if (file.Length == 0) return null;
+        // models name their textures .tga or .dds; other formats have to be converted for the game anyway
+        return Path.GetExtension(file).ToLowerInvariant() is ".tga" or ".dds" ? file : Path.ChangeExtension(file, ".tga");
     }
 
     static float F(string[] p, int i) => i < p.Length ? float.Parse(p[i], NumberStyles.Float, Inv) : 0f;
@@ -182,6 +347,7 @@ public static class ObjIO
                     mtl.AppendLine($"newmtl {matName}");
                     mtl.AppendLine("Kd 1 1 1");
                     if (tex.Length > 0) mtl.AppendLine($"map_Kd {Path.ChangeExtension(tex, ".dds")}");
+                    if (s.GetParam("NormalTexture")?.Texture is { Length: > 0 } bump) mtl.AppendLine($"map_Bump {Path.ChangeExtension(bump, ".dds")}");
                 }
                 sb.AppendLine($"usemtl {matName}");
                 for (int i = 0; i + 2 < s.Indices.Length; i += 3)

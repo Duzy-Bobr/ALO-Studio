@@ -120,12 +120,10 @@ public sealed class ProxyPreview
     public void Advance(double seconds) { foreach (var i in _instances) i.Simulation.Advance(seconds); }
 
     /// <summary>Rebuilds the particle quads for the current bone positions and camera.</summary>
-    public void Draw(Matrix4x4[] bones, Func<int, bool> boneHidden, NVec3 camera, NVec3 target)
+    public void Draw(Matrix4x4[] bones, Func<int, bool> boneHidden, NVec3 camera, NVec3 target, NVec3 right)
     {
         if (_instances.Count == 0) return;
         var back = NVec3.Normalize(camera - target);
-        var right = NVec3.Cross(NVec3.UnitZ, back);
-        right = right.LengthSquared() > 1e-8f ? NVec3.Normalize(right) : NVec3.UnitX;
         var up = NVec3.Cross(back, right);
 
         var all = new List<(ParticleSimulation.Particle p, Look look, NVec3 at, float depth, NVec3 velocity)>();

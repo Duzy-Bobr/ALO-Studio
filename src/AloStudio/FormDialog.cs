@@ -8,7 +8,7 @@ namespace AloStudio;
 public sealed class FormDialog : Window
 {
     public abstract record Field(string Key, string Label);
-    public sealed record Text(string Key, string Label, string Value = "", bool Multiline = false) : Field(Key, Label);
+    public sealed record Text(string Key, string Label, string Value = "", bool Multiline = false, bool Folders = false) : Field(Key, Label);
     public sealed record Number(string Key, string Label, float Value) : Field(Key, Label);
     public sealed record Vector(string Key, string Label, float X, float Y, float Z) : Field(Key, Label);
     public sealed record Check(string Key, string Label, bool Value) : Field(Key, Label);
@@ -17,6 +17,8 @@ public sealed class FormDialog : Window
 
     readonly Dictionary<string, Func<object?>> _getters = new();
     public Dictionary<string, object?> Values { get; } = new();
+    /// <summary>Presses OK or Cancel (for automated checks).</summary>
+    internal Action<bool> Finish { get; }
 
     public FormDialog(Window owner, string title, IEnumerable<Field> fields, string okText = "OK")
     {
@@ -56,6 +58,20 @@ public sealed class FormDialog : Window
                     var box = new TextBox { Text = t.Value, Margin = new Thickness(0, 3, 0, 3), AcceptsReturn = t.Multiline, MinHeight = t.Multiline ? 90 : 0, MinWidth = t.Multiline ? 460 : 0, VerticalScrollBarVisibility = t.Multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled, VerticalContentAlignment = t.Multiline ? VerticalAlignment.Top : VerticalAlignment.Center };
                     _getters[t.Key] = () => box.Text;
                     editor = box; first ??= box;
+                    if (t.Folders)
+                    {
+                        var add = new Button { Content = "Add folder...", HorizontalAlignment = HorizontalAlignment.Left };
+                        add.Click += (_, _) =>
+                        {
+                            var pick = new Microsoft.Win32.OpenFolderDialog { Multiselect = true };
+                            if (pick.ShowDialog(this) != true) return;
+                            box.Text = string.Join(Environment.NewLine, box.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Concat(pick.FolderNames));
+                        };
+                        var stack = new StackPanel();
+                        stack.Children.Add(box);
+                        stack.Children.Add(add);
+                        editor = stack;
+                    }
                     break;
                 }
                 case Number num:
@@ -96,7 +112,7 @@ public sealed class FormDialog : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         var ok = new Button { Content = okText, IsDefault = true, MinWidth = 80 };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 80, Margin = new Thickness(0, 0, 0, 4) };
-        ok.Click += (_, _) =>
+        void Accept()
         {
             foreach (var (k, g) in _getters)
             {
@@ -105,13 +121,16 @@ public sealed class FormDialog : Window
                 Values[k] = v;
             }
             DialogResult = true;
-        };
+        }
+        ok.Click += (_, _) => Accept();
+        Finish = accept => { if (accept) Accept(); else DialogResult = false; };
         buttons.Children.Add(ok);
         buttons.Children.Add(cancel);
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(buttons, row); Grid.SetColumnSpan(buttons, 2);
         grid.Children.Add(buttons);
-        Content = grid;
+        MaxHeight = SystemParameters.WorkArea.Height * 0.9;
+        Content = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Loaded += (_, _) => { if (first is TextBox tb) { tb.Focus(); tb.SelectAll(); } else first?.Focus(); };
     }
 
