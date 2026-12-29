@@ -4,7 +4,8 @@ A viewer and editor for Alamo `.ALO` models from Star Wars: Empire at War and Fo
 It does what alo-viewer (viewing) and Astromech (editing bones, proxies and shaders) did as separate tools,
 and adds editing in the 3D view and mesh creation.
 
-Run `dist\AloStudio.exe` (needs the .NET 8 Desktop Runtime), or use it to open a model from Explorer.
+Download `AloStudio.exe` from the [latest release](https://github.com/Duzy-Bobr/ALO-Studio/releases/latest) and run it.
+It needs 64-bit Windows 10 or 11; .NET does not have to be installed. You can also use it to open a model from Explorer.
 
 ## What it does
 
