@@ -30,6 +30,13 @@ public partial class MainWindow
                 case "mesh": Select(Selection.OfObject(m.Objects.First(o => o.Name.Equals(a[1], StringComparison.OrdinalIgnoreCase))), false); break;
                 case "sub": Select(Selection.OfSubMesh(m.Meshes.First(o => o.Name.Equals(a[1], StringComparison.OrdinalIgnoreCase)), int.Parse(a[2])), false); break;
                 case "proxy": Select(Selection.OfProxy(m.Proxies.First(p => p.Name.Equals(a[1], StringComparison.OrdinalIgnoreCase))), false); break;
+                case "bones": SelectBones(a.Skip(1).Select(m.FindBone), false); break;
+                case "keepchildren": KeepChildrenBox.IsChecked = _settings.KeepChildrenInPlace = a[1] == "on"; break;
+                case "allhp": SelectHardpoints_Click(this, new RoutedEventArgs()); break;
+                case "listclick": ListClick(_treeItems[$"B:{m.FindBone(a[1])}"], a.Contains("ctrl"), a.Contains("shift")); break;
+                case "box": UpdateLayout(); OnBoxSelected(_view.BonesInside(new Rect(new Point(int.Parse(a[1]), int.Parse(a[2])), new Point(int.Parse(a[3]), int.Parse(a[4])))), a.Contains("add")); break;
+                case "delete": Delete_Click(this, new RoutedEventArgs()); break;
+                case "log": System.IO.File.AppendAllText(App.SnapLog!, $"{string.Join(" ", a.Skip(1))}: primary {_sel.Kind} {(_sel.Kind == SelKind.Bone ? m.Bones[_sel.Bone].Name : "")}; {string.Join(" ", SelectedBones.Select(b => $"{m.Bones[b].Name}@{Fmt.F(m.AbsoluteTransform(b).Translation.X)},{Fmt.F(m.AbsoluteTransform(b).Translation.Y)},{Fmt.F(m.AbsoluteTransform(b).Translation.Z)}"))}; {StatusText.Text}{Environment.NewLine}"); break;
                 case "names": ShowNamesMenu.IsChecked = true; ViewToggle_Click(this, new RoutedEventArgs()); break;
                 case "hidden": ShowHiddenMenu.IsChecked = true; ViewToggle_Click(this, new RoutedEventArgs()); break;
                 case "rotate": RotateMode.IsChecked = true; break;
