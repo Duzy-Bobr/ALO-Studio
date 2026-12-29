@@ -676,8 +676,11 @@ public partial class MainWindow : Window
         "in their bind pose, so editing bones does not move them.",
         "Controls");
 
+    /// <summary>The version from the project file, without the commit the build appends after a plus sign.</summary>
+    static string AppVersion => System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(App).Assembly)?.InformationalVersion.Split('+')[0] ?? "";
+
     void About_Click(object s, RoutedEventArgs e) => MessageBox.Show(this,
-        "EaW ALO Studio 1.0\n\nView and edit Alamo (.ALO) models from Star Wars: Empire at War / Forces of Corruption:\n" +
+        $"EaW ALO Studio {AppVersion}\n\nView and edit Alamo (.ALO) models from Star Wars: Empire at War / Forces of Corruption:\n" +
         "bones, proxies, meshes, materials, lights and collision trees.\n\n" +
         "File format knowledge based on alo-viewer by GlyphX Tools (MIT license) and the Astromech editor.",
         "About");
