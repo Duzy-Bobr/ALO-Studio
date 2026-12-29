@@ -33,6 +33,8 @@ public partial class MainWindow : Window
         _view.GizmoDragStarted += OnGizmoStart;
         _view.GizmoDragged += OnGizmoDrag;
         _view.GizmoDragEnded += OnGizmoEnd;
+        _view.MeshScaled += OnMeshScaled;
+        _view.ScalePreview += s => Status($"Scale {Fmt.F(s.X)}, {Fmt.F(s.Y)}, {Fmt.F(s.Z)}   (hold Ctrl for steps of 0.1)");
 
         ShowBonesMenu.IsChecked = _settings.ShowBones;
         ShowNamesMenu.IsChecked = _settings.ShowBoneNames;
@@ -322,7 +324,7 @@ public partial class MainWindow : Window
         if (_doc == null) return;
         _dragBone = _sel.GizmoBone(_doc.Model);
         if (_dragBone < 0) return;
-        _doc.Checkpoint(_view.Mode == GizmoMode.Move ? $"Move {_doc.Model.Bones[_dragBone].Name}" : $"Rotate {_doc.Model.Bones[_dragBone].Name}");
+        _doc.Checkpoint(_view.Mode != GizmoMode.Rotate ? $"Move {_doc.Model.Bones[_dragBone].Name}" : $"Rotate {_doc.Model.Bones[_dragBone].Name}");
         _dragging = true;
         _dragChildWorlds = _settings.KeepChildrenInPlace
             ? _doc.Model.Children(_dragBone).ToDictionary(c => c, c => _doc.Model.AbsoluteTransform(c))
@@ -353,9 +355,16 @@ public partial class MainWindow : Window
 
     void GizmoMode_Checked(object s, RoutedEventArgs e)
     {
-        if (RotateMode == null) return; // fires during InitializeComponent
-        _view.Mode = RotateMode.IsChecked == true ? GizmoMode.Rotate : GizmoMode.Move;
+        if (ScaleMode == null) return; // fires during InitializeComponent
+        _view.Mode = RotateMode.IsChecked == true ? GizmoMode.Rotate : ScaleMode.IsChecked == true ? GizmoMode.Scale : GizmoMode.Move;
+        if (_view.Mode == GizmoMode.Scale && _sel.Object is not Mesh) Status("Select a mesh to scale it. Bones are scaled in the side panel.");
         _view.SetSelection(_sel);
+    }
+
+    void OnMeshScaled(Mesh mesh, Vector3 scale)
+    {
+        if (Edit($"Scale {mesh.Name}", ChangeKind.Geometry, _ => Editing.TransformGeometry(mesh, Matrix4x4.CreateScale(scale))))
+            Status($"Scaled {mesh.Name} by {Fmt.F(scale.X)}, {Fmt.F(scale.Y)}, {Fmt.F(scale.Z)}.");
     }
 
     void LocalAxes_Click(object s, RoutedEventArgs e)
@@ -397,6 +406,7 @@ public partial class MainWindow : Window
             case Key.F when !inText: _view.FrameSelection(); break;
             case Key.W when !inText: MoveMode.IsChecked = true; break;
             case Key.E when !inText: RotateMode.IsChecked = true; break;
+            case Key.R when !inText && !ctrl: ScaleMode.IsChecked = true; break;
             case Key.P when !inText: ShowProxiesMenu.IsChecked = !ShowProxiesMenu.IsChecked; ViewToggle_Click(s, e); break;
             case Key.N when !inText: ShowNamesMenu.IsChecked = !ShowNamesMenu.IsChecked; ViewToggle_Click(s, e); break;
             case Key.D1 or Key.NumPad1 when !inText: _view.ViewFrom("front"); break;
@@ -631,18 +641,21 @@ public partial class MainWindow : Window
     void Folders_Click(object s, RoutedEventArgs e)
     {
         var r = FormDialog.Show(this, "Game & texture folders",
-            new FormDialog.Note("One game Data folder per line. Textures are searched in the model's mod first, then in its parent mods (Tools > Parent Mods), then in these folders (Art\\Textures and MEG archives). The first lines win."),
-            new FormDialog.Text("f", "Data folders", string.Join(Environment.NewLine, _settings.GameDataFolders), Multiline: true),
+            new FormDialog.Note("One folder per line: a game or mod folder, its Data folder, or any folder with textures in it (subfolders are not searched, except Textures and Art\\Textures). Textures are searched in the model's mod first, then in its parent mods (Tools > Parent Mods), then in these folders. The first lines win."),
+            new FormDialog.Text("f", "Folders", string.Join(Environment.NewLine, _settings.GameDataFolders), Multiline: true, Folders: true),
             new FormDialog.Check("auto", "Add auto-detected Steam folders", false));
         if (r == null) return;
-        var list = ((string)r["f"]!).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-        if ((bool)r["auto"]!) list.AddRange(Settings.DetectGameDataFolders().Where(d => !list.Contains(d, StringComparer.OrdinalIgnoreCase)));
+        var lines = ((string)r["f"]!).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        var missing = lines.Where(l => ModLayout.ExpandFolder(l).Count == 0).ToList();
+        if ((bool)r["auto"]!) lines.AddRange(Settings.DetectGameDataFolders());
+        var list = Settings.ResolveFolders(lines);
         _settings.GameDataFolders = list;
         _settings.Save();
         ConfigureTextures(_texturesFor);
         _view.InvalidateMaterials();
         ShowProperties();
-        Status($"{list.Count} game folder(s) configured.");
+        Status($"{list.Count - missing.Count} folder(s) searched for textures.");
+        if (missing.Count > 0) MessageBox.Show(this, "These folders do not exist and are skipped:\n\n" + string.Join("\n", missing), "Game & texture folders", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     void Help_Click(object s, RoutedEventArgs e) => MessageBox.Show(this,
@@ -651,9 +664,11 @@ public partial class MainWindow : Window
         "  Click: select bone or mesh     Ctrl+Click: select a sub-mesh\n" +
         "  Drag the gizmo arrows to move the selected bone, or the rings to rotate it (Ctrl snaps to 1 unit / 15°)\n" +
         "  Move: drag the white center box to move freely in the view plane\n" +
-        "  Rotate: the outer ring turns around the view direction; drag inside the gizmo to turn freely\n\n" +
+        "  Rotate: the outer ring turns around the view direction; drag inside the gizmo to turn freely\n" +
+        "  Scale: changes the selected mesh itself, not its bone; the center box scales all axes (Ctrl: steps of 0.1)\n" +
+        "  Axis cross (top right): click X, Y or Z to look along that axis, click again for the other side, drag to orbit\n\n" +
         "Keys\n" +
-        "  W / E: move / rotate gizmo     F: frame selection     Home: frame all\n" +
+        "  W / E / R: move / rotate / scale gizmo     F: frame selection     Home: frame all\n" +
         "  1 / 3 / 7: front / right / top view     N: bone names     Esc: clear selection\n" +
         "  Ctrl+B: new bone   Ctrl+P: new proxy   Ctrl+T: turrets   Ctrl+I: import OBJ   Ctrl+D: duplicate   Ctrl+H: hardpoint XML\n" +
         "  F2: rename   Del: delete   Ctrl+Z / Ctrl+Y: undo / redo   Ctrl+F: find   Space: play / pause animation\n\n" +

@@ -57,6 +57,7 @@ public sealed class Settings
         try { s = File.Exists(FilePath) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new() : new(); }
         catch { s = new(); }
         if (s.GameDataFolders.Count == 0) s.GameDataFolders = DetectGameDataFolders();
+        s.GameDataFolders = ResolveFolders(s.GameDataFolders);
         return s;
     }
 
@@ -77,6 +78,11 @@ public sealed class Settings
         if (RecentFiles.Count > 12) RecentFiles.RemoveRange(12, RecentFiles.Count - 12);
         Save();
     }
+
+    /// <summary>The folders that are searched for typed lines. Lines that lead nowhere stay as they are: a drive may just be unplugged.</summary>
+    public static List<string> ResolveFolders(IEnumerable<string> lines) =>
+        lines.SelectMany(l => AloCore.ModLayout.ExpandFolder(l) is { Count: > 0 } found ? found : new List<string> { l.Trim().Trim('"') })
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>Finds the Forces of Corruption and Empire at War Data folders of a Steam install.</summary>
     public static List<string> DetectGameDataFolders()
